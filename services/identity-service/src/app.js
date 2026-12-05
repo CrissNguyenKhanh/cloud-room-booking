@@ -8,16 +8,30 @@ import { createRoutes } from './routes/index.js';
 import { requestContext } from './middleware/request-context.js';
 import { errorHandler, notFound } from './middleware/error-handler.js';
 
-export function createApp({ pool, config, repository = new UserRepository(pool) }) {
+export function createApp({
+  pool,
+  config,
+  repository = new UserRepository(pool),
+  notificationClient,
+}) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
-  app.use(cors({ origin: config.frontendOrigin, credentials: true }));
+
+  const allowedOrigins = new Set(config.allowedOrigins ?? [config.frontendOrigin]);
+  app.use(cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+      return callback(null, false);
+    },
+    credentials: true,
+  }));
+
   app.use(express.json({ limit: '32kb' }));
   app.use(requestContext(config.serviceName));
-  const service = new IdentityService(repository, config);
+  const service = new IdentityService(repository, config, notificationClient);
   const controller = createIdentityController(service, repository);
-  app.use(createRoutes({ controller, pool, config }));
+  app.use(createRoutes({ controller, pool, config, repository }));
   app.use(notFound);
   app.use(errorHandler(config));
   return app;

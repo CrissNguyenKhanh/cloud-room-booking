@@ -128,7 +128,13 @@ export function createBookingController({ bookingService, paymentService, review
     // ----- Đặt phòng (khách) -----
     createBooking: async (req, res) => {
       const key = idempotencySchema.parse(req.get('Idempotency-Key'));
-      const result = await bookingService.create(req.user.id, bookingSchema.parse(req.body), key, req.requestId);
+      const result = await bookingService.create(
+        req.user.id,
+        bookingSchema.parse(req.body),
+        key,
+        req.requestId,
+        { expectedSessionVersion: req.user.sessionVersion },
+      );
       await dispatchAfterCommit(result.eventId, req.requestId);
       if (result.replayed) res.set('Idempotency-Replayed', 'true');
       res.status(result.replayed ? 200 : 201).json({ data: result.booking });

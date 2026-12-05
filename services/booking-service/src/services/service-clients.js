@@ -13,7 +13,7 @@ async function fetchWithTimeout(url, options, timeoutMs) {
 
 export function createIdentityClient(config) {
   return {
-    async assertActive(userId, requestId) {
+    async assertActive(userId, requestId, expectedSessionVersion) {
       const response = await fetchWithTimeout(`${config.identityServiceUrl}/internal/v1/users/${userId}/status`, {
         headers: { 'X-Service-Key': config.internalServiceKey, 'X-Request-Id': requestId }
       }, config.identityTimeoutMs);
@@ -25,6 +25,13 @@ export function createIdentityClient(config) {
       }
       const { data } = await response.json();
       if (data.status !== 'ACTIVE') throw new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khóa');
+      if (
+        expectedSessionVersion !== undefined
+        && data.session_version !== undefined
+        && Number(expectedSessionVersion) !== Number(data.session_version)
+      ) {
+        throw new ApiError(401, 'SESSION_REVOKED', 'Phiên đăng nhập đã hết hiệu lực, vui lòng đăng nhập lại');
+      }
       return data;
     }
   };

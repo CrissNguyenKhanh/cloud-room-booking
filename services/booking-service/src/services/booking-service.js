@@ -76,8 +76,8 @@ export class BookingService {
   }
 
   // ---------- Đặt phòng ----------
-  async create(userId, payload, idempotencyKey, requestId) {
-    await this.identityClient.assertActive(userId, requestId);
+  async create(userId, payload, idempotencyKey, requestId, options = {}) {
+    await this.identityClient.assertActive(userId, requestId, options.expectedSessionVersion);
     const requestHash = bookingRequestHash(payload);
     try {
       return await this.repository.transaction(async (db) => {

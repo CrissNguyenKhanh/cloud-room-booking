@@ -1,7 +1,9 @@
 import { WebSocket, WebSocketServer } from 'ws';
 import { verifyAccessToken } from '../middleware/auth.js';
+import { normalizeRole, ROLES } from '../config/rbac.js';
 
 const POLICY_VIOLATION = 1008;
+const MAX_AUTH_PAYLOAD_BYTES = 16 * 1024;
 
 function rejectUpgrade(socket, statusLine) {
   socket.write(`HTTP/1.1 ${statusLine}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
@@ -9,7 +11,12 @@ function rejectUpgrade(socket, statusLine) {
 }
 
 export function createNotificationWebSocket({ server, config, authTimeoutMs = 5000 }) {
-  const webSocketServer = new WebSocketServer({ noServer: true, perMessageDeflate: false });
+  const webSocketServer = new WebSocketServer({
+    noServer: true,
+    perMessageDeflate: false,
+    maxPayload: MAX_AUTH_PAYLOAD_BYTES,
+  });
+  const allowedOrigins = new Set(config.allowedOrigins ?? [config.frontendOrigin]);
   const socketsByUser = new Map();
   const adminSockets = new Set();
   const identities = new Map();
@@ -37,7 +44,7 @@ export function createNotificationWebSocket({ server, config, authTimeoutMs = 50
     const userSockets = socketsByUser.get(identity.id) ?? new Set();
     userSockets.add(socket);
     socketsByUser.set(identity.id, userSockets);
-    if (typeof identity.role === 'string' && identity.role.toUpperCase() === 'ADMIN') {
+    if (normalizeRole(identity.role) === ROLES.ADMIN) {
       adminSockets.add(socket);
     }
   }
@@ -73,8 +80,11 @@ export function createNotificationWebSocket({ server, config, authTimeoutMs = 50
         clearTimeout(authTimers.get(socket));
         authTimers.delete(socket);
         socket.send(JSON.stringify({ type: 'AUTH_OK' }));
-      } catch {
-        closeForPolicyViolation(socket, 'Invalid authentication');
+      } catch (error) {
+        closeForPolicyViolation(
+          socket,
+          error?.code === 'ACCOUNT_LOCKED' ? 'Account locked' : 'Invalid authentication',
+        );
       }
     });
     socket.on('close', () => cleanup(socket));
@@ -94,7 +104,7 @@ export function createNotificationWebSocket({ server, config, authTimeoutMs = 50
       return;
     }
     const requestOrigin = request.headers.origin;
-    if (requestOrigin && requestOrigin !== config.frontendOrigin) {
+    if (requestOrigin && !allowedOrigins.has(requestOrigin)) {
       rejectUpgrade(socket, '403 Forbidden');
       return;
     }
@@ -130,14 +140,14 @@ export function createNotificationWebSocket({ server, config, authTimeoutMs = 50
         type: 'NOTIFICATION_CREATED',
         notification_id: notificationId,
         event_type: eventType,
-        audience: 'USER'
+        audience: 'USER',
       });
       if (adminVisible) {
         sendTo(adminSockets, {
           type: 'NOTIFICATION_CREATED',
           notification_id: notificationId,
           event_type: eventType,
-          audience: 'ADMIN'
+          audience: 'ADMIN',
         });
       }
     },
@@ -145,7 +155,7 @@ export function createNotificationWebSocket({ server, config, authTimeoutMs = 50
       return {
         users: socketsByUser.size,
         userConnections: [...socketsByUser.values()].reduce((total, sockets) => total + sockets.size, 0),
-        admins: adminSockets.size
+        admins: adminSockets.size,
       };
     },
     async close() {
@@ -159,6 +169,6 @@ export function createNotificationWebSocket({ server, config, authTimeoutMs = 50
       socketsByUser.clear();
       adminSockets.clear();
       identities.clear();
-    }
+    },
   };
 }
