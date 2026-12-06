@@ -27,6 +27,7 @@ import { createServiceOrderController } from './modules/commerce/service-order-c
 import { ServiceOrderManagementRepository } from './modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from './modules/commerce/service-order-management-service.js';
 import { createServiceOrderManagementController } from './modules/commerce/service-order-management-controller.js';
+import { LoyaltyRepository } from './modules/commerce/loyalty-repository.js';
 import { MembershipRepository } from './modules/commerce/membership-repository.js';
 import { createMembershipController } from './modules/commerce/membership-controller.js';
 import { requestContext } from './middleware/request-context.js';
@@ -40,7 +41,7 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   serviceOrderRepository = new ServiceOrderRepository(pool),
   serviceOrderManagementRepository = new ServiceOrderManagementRepository(pool),
   serviceCatalogAdminRepository = new ServiceCatalogAdminRepository(pool),
-  membershipRepository = new MembershipRepository(pool) }) {
+  membershipRepository = new MembershipRepository(pool), loyaltyRepository = new LoyaltyRepository(pool) }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
@@ -66,7 +67,7 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   const serviceOrderManagement = createServiceOrderManagementController(
     new ServiceOrderManagementService(serviceOrderManagementRepository, repository)
   );
-  const membership = createMembershipController(membershipRepository, identityClient);
+  const membership = createMembershipController(membershipRepository, identityClient, loyaltyRepository);
   app.use(createRoutes({ controller, mediaController, reviewController: activeReviewController,
     serviceCatalogController, serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, membership, pool, config }));
   app.use(notFound);
