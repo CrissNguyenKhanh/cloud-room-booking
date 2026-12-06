@@ -17,3 +17,7 @@
 | FR-04 | AC-05/06 | T003/006 | TC-03/05 |
 | FR-05 | AC-04/08 | T004/005/006 | TC-04/05 |
 | FR-06 | AC-09 | T005/006/007 | TC-06 |
+
+## Kết quả runtime
+
+`TC-01` đến `TC-06` đều PASS. Regression 001–008 đạt 72/72, nghiệm thu tích lũy đạt 78/78. [Bằng chứng từng case, workflow và artifact](final-review.md#postgresql-và-chromium)

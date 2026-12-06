@@ -29,7 +29,7 @@ Phạm Công Hiền phụ trách Commerce & Membership trong Booking Service, sc
 | 006 | Billing Integration | Tổng kết chi phí read-only. Nghiệm thu nội bộ 001–006 đạt 52/52. Settlement, checkout và phối hợp RBAC vẫn PROPOSED. [Đặc tả 006](../specs/006-billing-integration/spec.md) · [Runtime 001–005](../specs/005-service-administration/runtime-acceptance.md) |
 | 007 | Membership Profile | Nghiệm thu nội bộ 9/9. Runtime tích lũy 61/61. [Final review](../specs/007-membership-profile/final-review.md) |
 | 008 | Loyalty Points | Nghiệm thu nội bộ 11/11, runtime tích lũy 72/72. Policy và tích hợp chung còn đề xuất. [Final review](../specs/008-loyalty-points/final-review.md) |
-| 009 | Membership Tiers & Benefits | Phát triển nội bộ. Chính sách chính thức và quyền lợi tích hợp vẫn đề xuất. [Đặc tả](../specs/009-membership-tiers-benefits/spec.md) |
+| 009 | Membership Tiers & Benefits | Nghiệm thu nội bộ 6/6, runtime tích lũy 78/78. Chính sách chính thức và quyền lợi tích hợp giữ PROPOSED. [Final review](../specs/009-membership-tiers-benefits/final-review.md) |
 | 010 | Refunds | PROPOSED |
 | 011 | Invoices | PROPOSED |
 | 012 | Vouchers & Promotions | PROPOSED |
