@@ -10,7 +10,7 @@ const invalidBilling = () => new ApiError(409, 'BILLING_DATA_INVALID', 'Không t
 // One statement observes room, payment, and completed orders at the same MVCC snapshot.
 const query = `
   SELECT b.id AS booking_id, b.status AS booking_status, b.total_price::text AS booked_amount,
-    p.amount::text AS successful_payment,
+    p.amount::text AS successful_payment, r.amount::text AS refund_amount,
     COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
         'id', o.id, 'service_name', o.service_name, 'quantity', o.quantity,
@@ -21,6 +21,7 @@ const query = `
     ), '[]'::jsonb) AS items
   FROM booking.bookings b
   LEFT JOIN booking.payments p ON p.booking_id = b.id AND p.user_id = b.user_id AND p.status = 'SUCCEEDED'
+  LEFT JOIN booking.refunds r ON r.payment_id = p.id
   WHERE b.id = $1 AND ($2::uuid IS NULL OR b.user_id = $2)
 `;
 
@@ -43,8 +44,18 @@ function amounts(charged, paid = 0n) {
 export function summarizeBookingBilling(row) {
   const booked = money(row.booked_amount);
   const charged = row.booking_status === 'CANCELLED' ? 0n : booked;
-  const paid = row.successful_payment === null ? 0n : money(row.successful_payment);
-  if (row.successful_payment !== null && (paid === 0n || paid !== charged)) throw invalidBilling();
+  const gross = row.successful_payment === null ? 0n : money(row.successful_payment);
+  const refunded = row.refund_amount == null ? 0n : money(row.refund_amount);
+  const paid = gross - refunded;
+  if ((row.successful_payment !== null && (gross === 0n || gross !== booked))
+    || (row.refund_amount != null && (refunded === 0n || refunded !== gross || row.booking_status !== 'CANCELLED'))
+    || (gross > 0n && paid !== charged)) throw invalidBilling();
+  const reconciliation = refunded > 0n ? {
+    original_payment_amount: Number(gross),
+    gross_paid_amount: Number(gross),
+    refunded_amount: Number(refunded),
+    net_paid_amount: Number(paid),
+  } : {};
 
   let serviceCharge = 0n;
   const items = row.items.map(({ id, service_name, quantity, unit_price, total_amount }) => {
@@ -62,6 +73,7 @@ export function summarizeBookingBilling(row) {
     room: {
       booked_amount: Number(booked),
       ...amounts(charged, paid),
+      ...reconciliation,
       status: charged === 0n ? 'NOT_DUE' : paid > 0n ? 'PAID' : 'UNPAID',
     },
     services: {
