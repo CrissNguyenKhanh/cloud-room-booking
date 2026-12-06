@@ -9,3 +9,7 @@
 | TC-05 | 08 | 10 | T005/T007 | Chromium Admin refund, retry/reload và Customer billing+loyalty 360/1280. |
 | TC-06 | 09 | 11 | T002/T007 | Migration clean, upgrade 011, rerun và dữ liệu an toàn. |
 | TC-07 | 09 | 11 | T006/T007/T008 | 78 case cũ, syntax, full suites, build. |
+
+## Kết quả runtime
+
+TC-01 đến TC-07 PASS. Hồi quy 001–009 đạt 78/78, tổng 85/85. [Kết quả từng case và artifact](final-review.md#bằng-chứng-postgresql-và-chromium)
