@@ -191,6 +191,19 @@ export async function verifyLoyalty({pool, app, request, token, staff, seedRoom,
     const retry = await service.prepare(user,attempt.booking,randomUUID());
     assert.equal((await finish({booking:attempt.booking,id:retry.payment.id})).status,'SUCCEEDED');
     assert.equal((await ledger(retry.payment.id)).length,1);
+
+    const slowRoom = randomUUID(), slowBooking = randomUUID();
+    await seedRoom(pool,slowRoom);
+    await seedBooking(pool,slowBooking,slowRoom,user,140);
+    const release = Promise.withResolvers();
+    const provider = { charge: () => release.promise };
+    const timed = new PaymentService(repository,provider,{providerTimeoutMs:30});
+    const timedPayment = await timed.create(user,slowBooking,randomUUID());
+    assert.equal(timedPayment.payment.status,'FAILED');
+    assert.match(timedPayment.payment.failure_reason,/timed out/);
+    release.resolve(success);
+    assert.equal((await service.finalize(slowBooking,timedPayment.payment.id,success)).status,'FAILED');
+    assert.deepEqual(await ledger(timedPayment.payment.id),[]);
   });
 
   await runCase(['008/TC-06'], 'BIGINT floor and totals are exact beyond JavaScript safe integers, with stable pages and immutable entries', async () => {
