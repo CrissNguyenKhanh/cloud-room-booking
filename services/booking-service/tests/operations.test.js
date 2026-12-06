@@ -28,6 +28,71 @@ test('operations routes enforce authentication and allowed roles using the share
   assert.equal(forbidden.status, 403); assert.equal(forbidden.body.error.code, 'FORBIDDEN');
 });
 
+test('operation rooms require an allowed role, apply filters, and hide booking codes from housekeeping', async () => {
+  let roomQueryValues;
+  const pool = { query: async (sql, values) => {
+    if (sql.includes('SELECT DISTINCT floor')) return { rows: [{ floor: 1 }, { floor: 2 }] };
+    roomQueryValues = values;
+    return { rows: [{ id: taskId, room_number: '101', name: 'Garden', room_type: 'deluxe', floor: 1, capacity: 2,
+      status: 'ACTIVE', housekeeping_status: 'CLEAN', maintenance_status: 'NONE', occupancy_status: 'ARRIVING_TODAY', booking_code: 'BK-101' }] };
+  } };
+  const app = appFor(pool);
+  assert.equal((await request(app).get('/api/v1/operations/rooms')).status, 401);
+  const forbidden = await request(app).get('/api/v1/operations/rooms').set('Authorization', `Bearer ${token('USER')}`);
+  assert.equal(forbidden.status, 403); assert.equal(forbidden.body.error.code, 'FORBIDDEN');
+  const filtered = await request(app).get('/api/v1/operations/rooms?floor=1&housekeepingStatus=CLEAN&occupancyStatus=ARRIVING_TODAY')
+    .set('Authorization', `Bearer ${token('HOUSEKEEPING')}`);
+  assert.equal(filtered.status, 200); assert.deepEqual(roomQueryValues.slice(1), [1, 'CLEAN', null, 'ARRIVING_TODAY']);
+  assert.deepEqual(filtered.body.data.floors, [1, 2]);
+  assert.equal(filtered.body.data.rooms[0].booking_code, undefined);
+  assert.equal(JSON.stringify(filtered.body.data).includes('guest'), false);
+  assert.equal(filtered.body.data.summary.byOccupancy.ARRIVING_TODAY, 1);
+  const receptionist = await request(app).get('/api/v1/operations/rooms').set('Authorization', `Bearer ${token('RECEPTIONIST')}`);
+  assert.equal(receptionist.status, 200); assert.equal(receptionist.body.data.rooms[0].booking_code, 'BK-101');
+});
+
+test('room operation status route validates payload and restricts housekeeping maintenance updates', async () => {
+  const roomId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const updates = [];
+  const pool = { query: async () => ({ rows: [] }), connect: async () => ({
+    query: async (sql, values = []) => {
+      if (sql.includes('SELECT id FROM booking.rooms')) return { rowCount: 1, rows: [{ id: roomId }] };
+      if (sql.includes('INSERT INTO booking.room_operation_statuses')) {
+        updates.push(values);
+        return { rows: [{ room_id: values[0], housekeeping_status: values[1] ?? 'CLEAN', maintenance_status: values[2] ?? 'NONE', updated_by: values[3] }] };
+      }
+      return { rows: [] };
+    }, release() {},
+  }) };
+  const app = appFor(pool);
+  const invalid = await request(app).patch(`/api/v1/operations/rooms/${roomId}/status`).set('Authorization', `Bearer ${token()}`).send({});
+  assert.equal(invalid.status, 400); assert.equal(invalid.body.error.code, 'VALIDATION_ERROR');
+  const badId = await request(app).patch('/api/v1/operations/rooms/not-a-uuid/status').set('Authorization', `Bearer ${token()}`).send({ housekeepingStatus: 'CLEAN' });
+  assert.equal(badId.status, 400);
+  const receptionist = await request(app).patch(`/api/v1/operations/rooms/${roomId}/status`).set('Authorization', `Bearer ${token('RECEPTIONIST')}`).send({ housekeepingStatus: 'DIRTY' });
+  assert.equal(receptionist.status, 403);
+  const cleaned = await request(app).patch(`/api/v1/operations/rooms/${roomId}/status`).set('Authorization', `Bearer ${token()}`).send({ housekeepingStatus: 'CLEANING' });
+  assert.equal(cleaned.status, 200); assert.equal(cleaned.body.data.housekeeping_status, 'CLEANING');
+  const reported = await request(app).patch(`/api/v1/operations/rooms/${roomId}/status`).set('Authorization', `Bearer ${token()}`).send({ maintenanceStatus: 'NEEDED' });
+  assert.equal(reported.status, 200);
+  for (const status of ['NONE', 'IN_PROGRESS']) {
+    const denied = await request(app).patch(`/api/v1/operations/rooms/${roomId}/status`).set('Authorization', `Bearer ${token()}`).send({ maintenanceStatus: status });
+    assert.equal(denied.status, 403); assert.equal(denied.body.error.code, 'FORBIDDEN');
+  }
+  const manager = await request(app).patch(`/api/v1/operations/rooms/${roomId}/status`).set('Authorization', `Bearer ${token('MANAGER')}`).send({ housekeepingStatus: 'INSPECTED', maintenanceStatus: 'IN_PROGRESS' });
+  assert.equal(manager.status, 200); assert.equal(manager.body.data.maintenance_status, 'IN_PROGRESS');
+  assert.equal(updates.length, 3); assert.ok(updates.every((values) => values[3] === userId));
+});
+
+test('updating room operation status returns 404 for an unknown room', async () => {
+  const pool = { query: async () => ({ rows: [] }), connect: async () => ({
+    query: async () => ({ rowCount: 0, rows: [] }), release() {},
+  }) };
+  const response = await request(appFor(pool)).patch('/api/v1/operations/rooms/dddddddd-dddd-4ddd-8ddd-dddddddddddd/status')
+    .set('Authorization', `Bearer ${token('MANAGER')}`).send({ housekeepingStatus: 'DIRTY' });
+  assert.equal(response.status, 404); assert.equal(response.body.error.code, 'ROOM_NOT_FOUND');
+});
+
 test('reception overview and task listing validate queries and expose operational data only', async () => {
   const calls = [];
   const pool = { query: async (sql, values) => {

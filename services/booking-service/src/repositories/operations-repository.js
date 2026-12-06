@@ -31,6 +31,63 @@ export class OperationsRepository {
       pendingBookingCount: counts.pending_count };
   }
 
+  async getOperationRooms({ date, floor, housekeepingStatus, maintenanceStatus, occupancyStatus }) {
+    const [roomResult, floorResult] = await Promise.all([
+      this.pool.query(`SELECT r.id, r.room_number, r.name, r.room_type, r.floor, r.capacity,
+        CASE WHEN r.active THEN 'ACTIVE' ELSE 'INACTIVE' END AS status,
+        COALESCE(ros.housekeeping_status, 'CLEAN') AS housekeeping_status,
+        COALESCE(ros.maintenance_status, 'NONE') AS maintenance_status,
+        CASE WHEN active_stay.id IS NOT NULL THEN 'OCCUPIED'
+          WHEN arrival.id IS NOT NULL THEN 'ARRIVING_TODAY' ELSE 'VACANT' END AS occupancy_status,
+        arrival.booking_code
+        FROM booking.rooms r
+        LEFT JOIN booking.room_operation_statuses ros ON ros.room_id = r.id
+        LEFT JOIN LATERAL (
+          SELECT s.id FROM booking.stays s WHERE s.room_id = r.id AND s.status = 'CHECKED_IN' LIMIT 1
+        ) active_stay ON true
+        LEFT JOIN LATERAL (
+          SELECT b.id, b.booking_code FROM booking.bookings b
+          WHERE b.room_id = r.id AND b.status = 'CONFIRMED' AND b.check_in_date = $1::date
+            AND active_stay.id IS NULL
+            AND NOT EXISTS (SELECT 1 FROM booking.stays s WHERE s.booking_id = b.id AND s.status = 'CHECKED_IN')
+          ORDER BY b.created_at LIMIT 1
+        ) arrival ON true
+        WHERE ($2::int IS NULL OR r.floor = $2)
+          AND ($3::text IS NULL OR COALESCE(ros.housekeeping_status, 'CLEAN') = $3)
+          AND ($4::text IS NULL OR COALESCE(ros.maintenance_status, 'NONE') = $4)
+          AND ($5::text IS NULL OR (CASE WHEN active_stay.id IS NOT NULL THEN 'OCCUPIED'
+            WHEN arrival.id IS NOT NULL THEN 'ARRIVING_TODAY' ELSE 'VACANT' END) = $5)
+        ORDER BY r.floor NULLS LAST, r.room_number`,
+      [date, floor ?? null, housekeepingStatus ?? null, maintenanceStatus ?? null, occupancyStatus ?? null]),
+      this.pool.query('SELECT DISTINCT floor FROM booking.rooms WHERE floor IS NOT NULL ORDER BY floor')
+    ]);
+    const rooms = roomResult.rows;
+    const summary = { totalRooms: rooms.length, byOccupancy: {}, byHousekeepingStatus: {}, byMaintenanceStatus: {} };
+    for (const room of rooms) {
+      summary.byOccupancy[room.occupancy_status] = (summary.byOccupancy[room.occupancy_status] ?? 0) + 1;
+      summary.byHousekeepingStatus[room.housekeeping_status] = (summary.byHousekeepingStatus[room.housekeeping_status] ?? 0) + 1;
+      summary.byMaintenanceStatus[room.maintenance_status] = (summary.byMaintenanceStatus[room.maintenance_status] ?? 0) + 1;
+    }
+    return { rooms, floors: floorResult.rows.map(({ floor: value }) => value), summary };
+  }
+
+  async updateRoomOperationStatus(roomId, { housekeepingStatus, maintenanceStatus }, userId) {
+    return this.transaction(async (db) => {
+      const { rowCount } = await db.query('SELECT id FROM booking.rooms WHERE id = $1', [roomId]);
+      if (!rowCount) return { outcome: 'NOT_FOUND' };
+      const { rows } = await db.query(`INSERT INTO booking.room_operation_statuses
+        (room_id, housekeeping_status, maintenance_status, updated_by, updated_at)
+        VALUES ($1, COALESCE($2, 'CLEAN'), COALESCE($3, 'NONE'), $4, now())
+        ON CONFLICT (room_id) DO UPDATE SET
+          housekeeping_status = COALESCE($2, booking.room_operation_statuses.housekeeping_status),
+          maintenance_status = COALESCE($3, booking.room_operation_statuses.maintenance_status),
+          updated_by = EXCLUDED.updated_by, updated_at = now()
+        RETURNING room_id, housekeeping_status, maintenance_status, updated_by, updated_at`,
+      [roomId, housekeepingStatus ?? null, maintenanceStatus ?? null, userId]);
+      return { outcome: 'OK', status: rows[0] };
+    });
+  }
+
   async listHousekeepingTasks({ status, mine, userId }) {
     const { rows } = await this.pool.query(`SELECT t.id, t.room_id, r.room_number, r.name AS room_name,
       t.stay_id, t.assigned_to, t.task_type, t.priority, t.status, t.notes, t.due_at,

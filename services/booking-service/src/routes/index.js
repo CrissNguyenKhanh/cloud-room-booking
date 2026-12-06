@@ -8,6 +8,7 @@ export function createRoutes({ controller, mediaController, operationsController
   const admin = [auth, requireRole('ADMIN')];
   const receptionRoles = [auth, requireRoles('RECEPTIONIST', 'MANAGER', 'ADMIN')];
   const housekeepingRoles = [auth, requireRoles('HOUSEKEEPING', 'MANAGER', 'ADMIN')];
+  const operationsRoomReaders = [auth, requireRoles('RECEPTIONIST', 'HOUSEKEEPING', 'MANAGER', 'ADMIN')];
 
   router.get('/health', (_req, res) =>
     res.json({ status: 'ok', service: config.serviceName })
@@ -35,6 +36,8 @@ export function createRoutes({ controller, mediaController, operationsController
   router.get('/api/v1/operations/reception/overview', ...receptionRoles, asyncHandler(operationsController.receptionOverview));
   router.get('/api/v1/operations/housekeeping/tasks', ...housekeepingRoles, asyncHandler(operationsController.housekeepingTasks));
   router.patch('/api/v1/operations/housekeeping/tasks/:taskId/status', ...housekeepingRoles, asyncHandler(operationsController.updateHousekeepingTaskStatus));
+  router.get('/api/v1/operations/rooms', ...operationsRoomReaders, asyncHandler(operationsController.operationRooms));
+  router.patch('/api/v1/operations/rooms/:roomId/status', ...housekeepingRoles, asyncHandler(operationsController.updateRoomOperationStatus));
 
   // ----- Admin: quản lý phòng -----
   router.post('/api/v1/admin/rooms', ...admin, asyncHandler(controller.createRoom));
