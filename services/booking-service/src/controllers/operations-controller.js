@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { todayInVietnam } from '../utils/stay.js';
+import { addDays, nightsBetween, todayInVietnam } from '../utils/stay.js';
+import { ApiError } from '../utils/errors.js';
 
 const overviewQuery = z.object({ date: z.iso.date().optional() }).strict();
 const taskQuery = z.object({
@@ -19,6 +20,19 @@ const roomStatusBody = z.object({
   housekeepingStatus: z.enum(['CLEAN', 'DIRTY', 'CLEANING', 'INSPECTED']).optional(),
   maintenanceStatus: z.enum(['NONE', 'NEEDED', 'IN_PROGRESS']).optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, 'Cần cập nhật ít nhất một trạng thái');
+const calendarQuery = z.object({
+  startDate: z.iso.date().optional(), endDate: z.iso.date().optional(),
+  floor: z.coerce.number().int().min(-10).max(200).optional(),
+  roomType: z.string().trim().min(1).max(50).optional(),
+}).strict();
+const arrivalsQuery = z.object({
+  date: z.iso.date().optional(), search: z.string().trim().max(100).optional(),
+  status: z.enum(['ALL', 'PENDING_CHECKIN', 'CHECKED_IN']).default('ALL'),
+}).strict();
+const departuresQuery = z.object({
+  date: z.iso.date().optional(), search: z.string().trim().max(100).optional(),
+  overdueOnly: z.enum(['true', 'false']).default('false'),
+}).strict();
 
 export function createOperationsController({ service }) {
   return {
@@ -40,6 +54,24 @@ export function createOperationsController({ service }) {
       const roomId = roomIdSchema.parse(req.params.roomId);
       const payload = roomStatusBody.parse(req.body);
       res.json({ data: await service.updateRoomOperationStatus(roomId, payload, req.user) });
+    },
+    operationsCalendar: async (req, res) => {
+      const query = calendarQuery.parse(req.query);
+      const startDate = query.startDate ?? todayInVietnam();
+      const endDate = query.endDate ?? addDays(startDate, 7);
+      const range = nightsBetween(startDate, endDate);
+      if (range < 1 || range > 31) {
+        throw new ApiError(400, 'VALIDATION_ERROR', 'Khoảng ngày phải từ 1 đến 31 ngày');
+      }
+      res.json({ data: await service.getOperationsCalendar({ ...query, startDate, endDate }) });
+    },
+    operationsArrivals: async (req, res) => {
+      const query = arrivalsQuery.parse(req.query);
+      res.json({ data: await service.getOperationsArrivals({ ...query, date: query.date ?? todayInVietnam() }) });
+    },
+    operationsDepartures: async (req, res) => {
+      const query = departuresQuery.parse(req.query);
+      res.json({ data: await service.getOperationsDepartures({ ...query, date: query.date ?? todayInVietnam(), overdueOnly: query.overdueOnly === 'true' }) });
     },
   };
 }

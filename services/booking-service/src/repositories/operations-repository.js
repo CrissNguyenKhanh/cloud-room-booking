@@ -71,6 +71,65 @@ export class OperationsRepository {
     return { rooms, floors: floorResult.rows.map(({ floor: value }) => value), summary };
   }
 
+  async getOperationsCalendar({ startDate, endDate, floor, roomType }) {
+    const [roomResult, bookingResult, floorResult, roomTypeResult] = await Promise.all([
+      this.pool.query(`SELECT id, room_number, name, room_type, floor, capacity
+        FROM booking.rooms WHERE ($1::int IS NULL OR floor = $1)
+          AND ($2::text IS NULL OR room_type = $2) ORDER BY floor NULLS LAST, room_number`,
+      [floor ?? null, roomType ?? null]),
+      this.pool.query(`SELECT b.id AS booking_id, b.booking_code, b.room_id, r.room_number, r.name AS room_name,
+        b.check_in_date, b.check_out_date, b.guests, COALESCE(s.status, 'NOT_CHECKED_IN') AS stay_status
+        FROM booking.bookings b JOIN booking.rooms r ON r.id = b.room_id
+        LEFT JOIN LATERAL (SELECT st.status FROM booking.stays st WHERE st.booking_id = b.id
+          ORDER BY st.created_at DESC LIMIT 1) s ON true
+        WHERE b.status = 'CONFIRMED' AND b.check_in_date < $2::date AND b.check_out_date > $1::date
+          AND ($3::int IS NULL OR r.floor = $3) AND ($4::text IS NULL OR r.room_type = $4)
+        ORDER BY r.floor NULLS LAST, r.room_number, b.check_in_date`,
+      [startDate, endDate, floor ?? null, roomType ?? null]),
+      this.pool.query('SELECT DISTINCT floor FROM booking.rooms WHERE floor IS NOT NULL ORDER BY floor'),
+      this.pool.query('SELECT DISTINCT room_type FROM booking.rooms WHERE room_type IS NOT NULL ORDER BY room_type')
+    ]);
+    const bookingsByRoom = new Map();
+    for (const booking of bookingResult.rows) {
+      const items = bookingsByRoom.get(booking.room_id) ?? [];
+      items.push(booking);
+      bookingsByRoom.set(booking.room_id, items);
+    }
+    return { startDate, endDate, floors: floorResult.rows.map(({ floor: value }) => value),
+      roomTypes: roomTypeResult.rows.map(({ room_type: value }) => value), rooms: roomResult.rows.map((room) => ({
+      ...room, bookings: bookingsByRoom.get(room.id) ?? []
+    })) };
+  }
+
+  async getOperationsArrivals({ date, search, status }) {
+    const { rows } = await this.pool.query(`SELECT b.id AS booking_id, b.booking_code, b.room_id, r.room_number,
+      r.name AS room_name, r.floor, b.check_in_date, b.check_out_date, b.guests, s.id AS stay_id,
+      s.status AS stay_status, COALESCE(ros.housekeeping_status, 'CLEAN') AS housekeeping_status,
+      COALESCE(ros.maintenance_status, 'NONE') AS maintenance_status
+      FROM booking.bookings b JOIN booking.rooms r ON r.id = b.room_id
+      LEFT JOIN booking.room_operation_statuses ros ON ros.room_id = r.id
+      LEFT JOIN LATERAL (SELECT st.id, st.status FROM booking.stays st WHERE st.booking_id = b.id
+        AND st.status = 'CHECKED_IN' ORDER BY st.created_at DESC LIMIT 1) s ON true
+      WHERE b.status = 'CONFIRMED' AND b.check_in_date = $1::date
+        AND ($2::text IS NULL OR b.booking_code ILIKE '%' || $2 || '%' OR r.room_number ILIKE '%' || $2 || '%')
+        AND ($3::text = 'ALL' OR ($3 = 'PENDING_CHECKIN' AND s.id IS NULL) OR ($3 = 'CHECKED_IN' AND s.id IS NOT NULL))
+      ORDER BY r.floor NULLS LAST, r.room_number, b.booking_code`, [date, search ?? null, status]);
+    return rows;
+  }
+
+  async getOperationsDepartures({ date, search, overdueOnly }) {
+    const { rows } = await this.pool.query(`SELECT s.id AS stay_id, b.id AS booking_id, b.booking_code, s.room_id,
+      r.room_number, r.name AS room_name, r.floor, b.check_in_date, b.check_out_date, b.guests,
+      s.checked_in_at, (b.check_out_date < $1::date) AS "isOverdue"
+      FROM booking.stays s JOIN booking.bookings b ON b.id = s.booking_id
+      JOIN booking.rooms r ON r.id = s.room_id
+      WHERE s.status = 'CHECKED_IN' AND b.check_out_date <= $1::date
+        AND (NOT $3::boolean OR b.check_out_date < $1::date)
+        AND ($2::text IS NULL OR b.booking_code ILIKE '%' || $2 || '%' OR r.room_number ILIKE '%' || $2 || '%')
+      ORDER BY b.check_out_date, r.floor NULLS LAST, r.room_number`, [date, search ?? null, overdueOnly]);
+    return rows;
+  }
+
   async updateRoomOperationStatus(roomId, { housekeepingStatus, maintenanceStatus }, userId) {
     return this.transaction(async (db) => {
       const { rowCount } = await db.query('SELECT id FROM booking.rooms WHERE id = $1', [roomId]);

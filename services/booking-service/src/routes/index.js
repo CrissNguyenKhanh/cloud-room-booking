@@ -38,6 +38,9 @@ export function createRoutes({ controller, mediaController, operationsController
   router.patch('/api/v1/operations/housekeeping/tasks/:taskId/status', ...housekeepingRoles, asyncHandler(operationsController.updateHousekeepingTaskStatus));
   router.get('/api/v1/operations/rooms', ...operationsRoomReaders, asyncHandler(operationsController.operationRooms));
   router.patch('/api/v1/operations/rooms/:roomId/status', ...housekeepingRoles, asyncHandler(operationsController.updateRoomOperationStatus));
+  router.get('/api/v1/operations/calendar', ...receptionRoles, asyncHandler(operationsController.operationsCalendar));
+  router.get('/api/v1/operations/arrivals', ...receptionRoles, asyncHandler(operationsController.operationsArrivals));
+  router.get('/api/v1/operations/departures', ...receptionRoles, asyncHandler(operationsController.operationsDepartures));
 
   // ----- Admin: quản lý phòng -----
   router.post('/api/v1/admin/rooms', ...admin, asyncHandler(controller.createRoom));

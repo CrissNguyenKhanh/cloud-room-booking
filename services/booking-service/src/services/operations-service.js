@@ -14,6 +14,9 @@ export class OperationsService {
     }
     return result;
   }
+  getOperationsCalendar(filters) { return this.repository.getOperationsCalendar(filters); }
+  getOperationsArrivals(filters) { return this.repository.getOperationsArrivals(filters); }
+  getOperationsDepartures(filters) { return this.repository.getOperationsDepartures(filters); }
   async updateRoomOperationStatus(roomId, payload, user) {
     if (user.role === 'HOUSEKEEPING' && payload.maintenanceStatus && payload.maintenanceStatus !== 'NEEDED') {
       throw new ApiError(403, 'FORBIDDEN', 'Buồng phòng chỉ được báo bảo trì ở trạng thái NEEDED');

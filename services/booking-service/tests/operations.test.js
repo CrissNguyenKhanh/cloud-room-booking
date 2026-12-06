@@ -93,6 +93,47 @@ test('updating room operation status returns 404 for an unknown room', async () 
   assert.equal(response.status, 404); assert.equal(response.body.error.code, 'ROOM_NOT_FOUND');
 });
 
+test('calendar endpoint validates date ranges and limits access to front-desk roles', async () => {
+  const pool = { query: async (sql) => {
+    if (sql.includes('SELECT id, room_number')) return { rows: [{ id: taskId, room_number: '101', name: 'Garden', room_type: 'deluxe', floor: 1, capacity: 2 }] };
+    if (sql.includes('SELECT DISTINCT floor')) return { rows: [{ floor: 1 }] };
+    if (sql.includes('SELECT DISTINCT room_type')) return { rows: [{ room_type: 'deluxe' }] };
+    return { rows: [{ booking_id: userId, room_id: taskId, booking_code: 'BK-101', stay_status: 'NOT_CHECKED_IN' }] };
+  } };
+  const app = appFor(pool);
+  const forbidden = await request(app).get('/api/v1/operations/calendar').set('Authorization', `Bearer ${token('HOUSEKEEPING')}`);
+  assert.equal(forbidden.status, 403); assert.equal(forbidden.body.error.code, 'FORBIDDEN');
+  for (const query of ['?startDate=2026-01-01&endDate=2026-02-02', '?startDate=2026-01-02&endDate=2026-01-02']) {
+    const invalid = await request(app).get(`/api/v1/operations/calendar${query}`).set('Authorization', `Bearer ${token('RECEPTIONIST')}`);
+    assert.equal(invalid.status, 400); assert.equal(invalid.body.error.code, 'VALIDATION_ERROR');
+  }
+  const result = await request(app).get('/api/v1/operations/calendar?startDate=2026-01-01&endDate=2026-01-08&floor=1&roomType=deluxe')
+    .set('Authorization', `Bearer ${token('MANAGER')}`);
+  assert.equal(result.status, 200); assert.equal(result.body.data.rooms[0].bookings[0].stay_status, 'NOT_CHECKED_IN');
+});
+
+test('arrivals and departures endpoints enforce RBAC and pass search/status filters', async () => {
+  const calls = [];
+  const pool = { query: async (sql, values) => {
+    calls.push({ sql, values });
+    if (sql.includes('s.status = \'CHECKED_IN\' AND b.check_out_date')) return { rows: [{ stay_id: taskId, booking_id: userId, isOverdue: true }] };
+    return { rows: [{ booking_id: userId, booking_code: 'BK-101', room_number: '101', stay_id: null, stay_status: null }] };
+  } };
+  const app = appFor(pool);
+  for (const endpoint of ['arrivals', 'departures']) {
+    const forbidden = await request(app).get(`/api/v1/operations/${endpoint}`).set('Authorization', `Bearer ${token('HOUSEKEEPING')}`);
+    assert.equal(forbidden.status, 403); assert.equal(forbidden.body.error.code, 'FORBIDDEN');
+  }
+  const arrivals = await request(app).get('/api/v1/operations/arrivals?date=2026-05-01&search=101&status=PENDING_CHECKIN')
+    .set('Authorization', `Bearer ${token('RECEPTIONIST')}`);
+  assert.equal(arrivals.status, 200); assert.equal(arrivals.body.data[0].booking_code, 'BK-101');
+  const departures = await request(app).get('/api/v1/operations/departures?date=2026-05-01&search=BK&overdueOnly=true')
+    .set('Authorization', `Bearer ${token('MANAGER')}`);
+  assert.equal(departures.status, 200); assert.equal(departures.body.data[0].isOverdue, true);
+  assert.deepEqual(calls[0].values, ['2026-05-01', '101', 'PENDING_CHECKIN']);
+  assert.deepEqual(calls[1].values, ['2026-05-01', 'BK', true]);
+});
+
 test('reception overview and task listing validate queries and expose operational data only', async () => {
   const calls = [];
   const pool = { query: async (sql, values) => {
