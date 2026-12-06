@@ -15,13 +15,17 @@ import { createMediaController } from './controllers/media-controller.js';
 import { createBookingController } from './controllers/booking-controller.js';
 import { createReviewController } from './controllers/review-controller.js';
 import { createRoutes } from './routes/index.js';
+import { ServiceCatalogRepository } from './modules/commerce/service-catalog-repository.js';
+import { ServiceCatalogService } from './modules/commerce/service-catalog-service.js';
+import { createServiceCatalogController } from './modules/commerce/service-catalog-controller.js';
 import { requestContext } from './middleware/request-context.js';
 import { errorHandler, notFound } from './middleware/error-handler.js';
 
 export function createApp({ pool, config, repository = new BookingRepository(pool),
   reviewRepository = new ReviewRepository(pool), reviewService, reviewController,
   identityClient = createIdentityClient(config), notificationClient = createNotificationClient(config), dispatcher,
-  paymentProvider = new MockPaymentProvider(config.paymentDemo), mediaStorage = createMediaStorage(config) }) {
+  paymentProvider = new MockPaymentProvider(config.paymentDemo), mediaStorage = createMediaStorage(config),
+  serviceCatalogRepository = new ServiceCatalogRepository(pool) }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
@@ -37,7 +41,11 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   const mediaService = new MediaService(repository, mediaStorage, config);
   const mediaController = createMediaController({ mediaService });
   const activeReviewController = reviewController || createReviewController({ reviewService: activeReviewService });
-  app.use(createRoutes({ controller, mediaController, reviewController: activeReviewController, pool, config }));
+  const serviceCatalogController = createServiceCatalogController(
+    new ServiceCatalogService(serviceCatalogRepository, config.catalogImageHosts)
+  );
+  app.use(createRoutes({ controller, mediaController, reviewController: activeReviewController,
+    serviceCatalogController, pool, config }));
   app.use(notFound);
   app.use(errorHandler(config));
   return app;

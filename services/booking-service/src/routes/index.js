@@ -2,7 +2,7 @@ import { Router } from "express";
 import { asyncHandler } from "../utils/errors.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
 
-export function createRoutes({ controller, mediaController, reviewController, pool, config }) {
+export function createRoutes({ controller, mediaController, reviewController, serviceCatalogController, pool, config }) {
   const router = Router();
   const auth = authMiddleware(config);
   const admin = [auth, requireRole("ADMIN")];
@@ -17,6 +17,7 @@ export function createRoutes({ controller, mediaController, reviewController, po
     }),
   );
   router.get("/api/v1/rooms", asyncHandler(controller.listRooms));
+  router.get("/api/v1/services", asyncHandler(serviceCatalogController.list));
   router.get("/api/v1/rooms/search", asyncHandler(controller.searchRooms));
   router.get(
     "/api/v1/rooms/:id/media",

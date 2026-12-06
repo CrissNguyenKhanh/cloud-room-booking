@@ -15,6 +15,7 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().max(65535).default(3000),
   FRONTEND_ORIGIN: z.string().url(),
   BOOKING_DATABASE_URL: z.string().min(1),
+  SERVICE_CATALOG_IMAGE_HOSTS: optionalText,
   DATABASE_CONNECTION_TIMEOUT_MS: z.coerce
     .number()
     .int()
@@ -66,6 +67,8 @@ export function loadConfig(env = process.env) {
     port: data.PORT,
     frontendOrigin: data.FRONTEND_ORIGIN,
     databaseUrl: data.BOOKING_DATABASE_URL,
+    catalogImageHosts: data.SERVICE_CATALOG_IMAGE_HOSTS?.split(',')
+      .map((host) => host.trim().toLowerCase()).filter(Boolean) ?? [],
     paymentDemo: loadPaymentDemo({ ...env, NODE_ENV: data.NODE_ENV }),
     databaseConnectionTimeoutMs: data.DATABASE_CONNECTION_TIMEOUT_MS,
     jwtSecret: data.JWT_SECRET,
