@@ -10,6 +10,8 @@
 | 004 | TC-13–16. [Backlog 004](../004-service-order-management/runtime-backlog.md) | 4 |
 | 005 | TC-09 clean/upgrade 009; TC-10 CAS đồng thời; TC-11 order/catalog price và availability race; TC-12 browser real-mode. [Ma trận](test-matrix.md) | 4 |
 
+**Cập nhật 06/12/2026.** Tái nghiệm thu 44/44 PASS theo H12-CR-01. Bảng bên dưới giữ bằng chứng lịch sử 43/44 của run 47661443113. [Kết quả mới](runtime-acceptance.md)
+
 ## Kết quả kiểm chứng runtime
 
 **43 PASS · 1 FAIL · 0 BLOCKED_ENVIRONMENT · 0 NOT_RUN.** Kết quả của mọi hàng bên dưới thuộc workflow run `47661443113`, attempt 1, job `146119649839`. Workflow báo failure vì giữ nguyên tiêu chí H12/TC-19. Artifact có ma trận JSON/Markdown, log harness và regression, cùng ảnh Chromium từ lab. GitHub giữ artifact 3 ngày. [Workflow run](https://github.com/CrissNguyenKhanh/cloud-room-booking/actions/runs/47661443113) · [Artifact 15993195745](https://github.com/CrissNguyenKhanh/cloud-room-booking/actions/runs/47661443113/artifacts/15993195745)
