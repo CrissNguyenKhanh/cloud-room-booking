@@ -113,7 +113,7 @@ const roomId = randomUUID();
 const bookings = Object.fromEntries([
   'pgPayment', 'pgOrder', 'pgManagement', 'pgAdmin', 'success', 'failure', 'retry',
   'lostSuccess', 'lostFailure', 'browserOrder', 'browserNew', 'unitSuccess', 'race', 'failOnce',
-  'cancelled', 'zero', 'testInvalid', 'unitOther', 'unitPaidThenCancelled'
+  'cancelled', 'zero', 'testInvalid', 'unitOther', 'unitPaidThenCancelled', 'labCliPending'
 ].map((name) => [name, randomUUID()]));
 
 async function seedRoom(client, id) {
@@ -149,7 +149,7 @@ async function seedCatalog(client, env, target) {
 
 const modes = { [bookings.pgPayment]: 'FAIL_ONCE', [bookings.failure]: 'FAILURE',
   [bookings.retry]: 'FAIL_ONCE', [bookings.lostFailure]: 'FAIL_ONCE', [bookings.failOnce]: 'FAIL_ONCE',
-  [bookings.unitPaidThenCancelled]: 'FAILURE' };
+  [bookings.unitPaidThenCancelled]: 'FAILURE', [bookings.labCliPending]: 'FAIL_ONCE' };
 const demo = { ...cleanEnv, PAYMENT_MOCK_DEMO_ENABLED: 'true', PAYMENT_MOCK_LAB_TARGET: clean.target,
   PAYMENT_MOCK_FIXTURES: JSON.stringify(modes) };
 const harness = (file, options) => nodeFile(`services/booking-service/tests/${file}.integration.test.js`, { ...demo, ...options }, { harness: true });
@@ -203,6 +203,10 @@ try {
   const oldRoom = randomUUID(), oldBooking = randomUUID(), oldOrder = randomUUID(), priorService = randomUUID();
   let baselinePayment, baselineOrder;
   await runCase(['H02/TC-30'], 'upgrade 001–003 to 005 preserves fixture and ledger', async () => {
+    for (const file of (await migrations('booking-service')).slice(0,3)) {
+      const { stdout } = await exec('git',['show',`e49f53a:services/booking-service/db/migrations/${file}`],{cwd:root});
+      assert.equal(await readFile(join(bookingRoot,'db','migrations',file),'utf8'),stdout);
+    }
     await migratePrefix(old, 3);
     await seedRoom(old, oldRoom);
     await seedBooking(old, oldBooking, oldRoom, customer, 9);

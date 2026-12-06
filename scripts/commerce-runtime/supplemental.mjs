@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
+import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { BookingRepository } from '../../services/booking-service/src/repositories/booking-repository.js';
 import { MockPaymentProvider } from '../../services/booking-service/src/services/payment-provider.js';
@@ -24,6 +27,21 @@ export async function supplemental(ctx) {
     await seeds.seedRoom(pool, room);
     await seeds.seedBooking(pool, id, room, customer, 8);
     return id;
+  }
+  async function paymentWorker(action,booking,key = '') {
+    const worker = fork(fileURLToPath(new URL('./payment-worker.mjs',import.meta.url)),
+      [action,customer,booking,key],{env:demo,stdio:['ignore','ignore','ignore','ipc']});
+    const exited = once(worker,'exit');
+    try {
+      const result = await Promise.race([
+        once(worker,'message',{signal:AbortSignal.timeout(9000)}).then(([data]) => data),
+        exited.then(() => { throw new Error('Payment worker exited before responding'); })
+      ]);
+      if (action === 'prepare') worker.kill('SIGKILL');
+      const [code,signal] = await exited;
+      assert.deepEqual([code,signal],action === 'prepare' ? [null,'SIGKILL'] : [0,null]);
+      return result;
+    } finally { if (worker.exitCode === null && worker.signalCode === null) worker.kill(); }
   }
 
   const pending = Promise.withResolvers();
@@ -98,7 +116,7 @@ export async function supplemental(ctx) {
     const replay = await createPayments().create(customer,first,'ci-fixture-first');
     assert.equal(replay.payment.id,firstFailed.payment.id);
     assert.equal(replay.replayed,true);
-    assert.equal((await createPayments().getLatest(customer,first)).id,firstFailed.payment.id);
+    assert.equal((await paymentWorker('read',first)).id,firstFailed.payment.id);
     assert.equal((await createPayments().create(customer,first,'ci-fixture-retry')).payment.status,'SUCCEEDED');
     assert.equal((await createPayments().create(customer,reset,'ci-fixture-reset')).payment.status,'FAILED');
     assert.equal((await createPayments().create(customer,alwaysFail,'ci-fixture-fail')).payment.status,'FAILED');
@@ -145,10 +163,36 @@ export async function supplemental(ctx) {
     assert.equal(second.payment.id,first.payment.id);
     assert.equal(second.payment.status,'FAILED');
     assert.equal((await paymentQuery(pool,id)).length,1);
+    const delayedTimerId = await fresh();
+    const delayedTimerProvider = { async charge() {
+      // Emulate an event loop turn that returns a provider result before its overdue timer can fire.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,2075);
+      return {success:true,transactionId:'MOCK-TIMER-CALLBACK-LATE'};
+    } };
+    const delayedTimer = new PaymentService(repository,delayedTimerProvider);
+    const missedDeadline = await delayedTimer.create(customer,delayedTimerId,'ci-delayed-timer');
+    assert.equal(missedDeadline.payment.status,'FAILED');
+    assert.match(missedDeadline.payment.failure_reason,/timed out/i);
+    assert.deepEqual((await paymentQuery(pool,delayedTimerId)).map((row) => row.status),['FAILED']);
   });
 
   const age = (id, seconds) => pool.query(
     "UPDATE booking.payments SET created_at = clock_timestamp() - ($2::int * interval '1 second') WHERE id = $1", [id,seconds]);
+  await runCase(cases('26'), 'stopped Node process, restart before and after deadline, same-key recovery', async () => {
+    const id = await fresh(), key = 'ci-interrupted-process';
+    const committed = await paymentWorker('prepare',id,key);
+    assert.equal(committed.status,'PENDING');
+    assert.equal((await paymentWorker('read',id)).status,'PENDING');
+    assert.deepEqual(await paymentWorker('create',id,key),{id:committed.id,status:'PENDING',replayed:true});
+    await age(committed.id,31);
+    assert.equal((await paymentWorker('read',id)).status,'PENDING');
+    assert.deepEqual(await paymentWorker('create',id,key),{id:committed.id,status:'FAILED',replayed:true});
+    assert.equal((await paymentQuery(pool,id)).length,1);
+    const retry = await paymentWorker('create',id,'ci-after-process-restart');
+    assert.equal(retry.status,'SUCCEEDED');
+    assert.notEqual(retry.id,committed.id);
+    assert.deepEqual((await paymentQuery(pool,id)).map((row) => row.status),['FAILED','SUCCEEDED']);
+  });
   await runCase(['H02/TC-28','H02/TC-33'], 'stale row is recovered only by same key and late finalization cannot change either attempt', async () => {
     const id = await fresh();
     const service = new PaymentService(repository,new MockPaymentProvider(config.paymentDemo));
@@ -190,6 +234,13 @@ export async function supplemental(ctx) {
     const otherId = await fresh();
     const early = await service.prepare(customer,otherId,'ci-early-finalize');
     assert.equal((await service.finalize(otherId,early.payment.id,{success:true,transactionId:'MOCK-BEFORE-DEADLINE'})).status,'SUCCEEDED');
+    await age(early.payment.id,31);
+    assert.equal(await service.recoverDemoPayment(early.payment.id,new Map([[otherId,'FAIL_ONCE']])),null);
+    const recoveredId = await fresh();
+    const recoverable = await service.prepare(customer,recoveredId,'ci-recovery-winner');
+    await age(recoverable.payment.id,31);
+    assert.equal((await service.recoverDemoPayment(recoverable.payment.id,new Map([[recoveredId,'FAIL_ONCE']]))).status,'FAILED');
+    assert.equal((await service.finalize(recoveredId,recoverable.payment.id,{success:true,transactionId:'MOCK-AFTER-RECOVERY'})).status,'FAILED');
   });
 
   await runCase(['H12/TC-15'], 'catalog SQL constraints and fixture validator reject invalid inputs', async () => {

@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { configFor, evidence, Pool, record, requireDisposableRunner, root, runCase, temp } from './support.mjs';
 
 requireDisposableRunner();
@@ -15,6 +16,7 @@ const { chromium } = await import(join(temp, 'commerce-playwright/node_modules/p
 const primary = 'http://127.0.0.1:5173';
 const backend = 'http://127.0.0.1:3002';
 const services = [];
+const exec = promisify(execFile);
 const testEnv = {
   ...process.env, NODE_ENV: 'test', IDENTITY_DATABASE_URL: url, BOOKING_DATABASE_URL: url,
   NOTIFICATION_DATABASE_URL: url, FRONTEND_ORIGIN: primary,
@@ -81,7 +83,7 @@ try {
     await Promise.all([primary, 'http://127.0.0.1:3001/ready', backend + '/ready', 'http://127.0.0.1:3003/ready'].map(ready));
     browser = await chromium.launch();
   } catch {
-    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-18','H02/TC-32','H12/TC-20','003/TC-19','004/TC-16','005/TC-12'],
+    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-16','H02/TC-18','H02/TC-32','H12/TC-20','003/TC-19','004/TC-16','005/TC-12'],
       'BLOCKED_ENVIRONMENT', 'real services or Chromium startup unavailable');
     throw new Error('Browser environment did not start');
   }
@@ -175,6 +177,46 @@ try {
     }
     assert.deepEqual((await rows(bookings.unitPaidThenCancelled)).map((row) => row.status), ['FAILED']);
   });
+  await runCase(['H02/TC-16'], 'browser without stored intent stays read-only while guarded recovery CLI changes exactly one stale row', async () => {
+    const booking = bookings.labCliPending;
+    const pending = async (id, key) => (await sql.query(`
+      INSERT INTO booking.payments(booking_id,user_id,provider,amount,currency,status,idempotency_key)
+      SELECT id,user_id,'MOCK',total_price,'VND','PENDING',$2 FROM booking.bookings WHERE id=$1
+      RETURNING id
+    `,[id,key])).rows[0].id;
+    const targetId = await pending(booking,'ci-cli-pending');
+    const outsideId = await pending(bookings.unitOther,'ci-cli-outside');
+    const age = (id) => sql.query("UPDATE booking.payments SET created_at=clock_timestamp()-interval '31 seconds' WHERE id=$1",[id]);
+    await age(outsideId);
+    const recover = (id, env = testEnv) => exec(process.execPath,['services/booking-service/scripts/recover-mock-payment.js',id],{
+      cwd:root,env,timeout:12000
+    }).then(({stdout}) => JSON.parse(stdout));
+    await assert.rejects(recover('not-a-uuid'), {code:1});
+    await assert.rejects(recover(targetId,{...testEnv,PAYMENT_MOCK_LAB_TARGET:target + '_wrong'}), {code:1});
+    for (const id of [outsideId, targetId]) assert.equal((await recover(id)).recovered,false);
+    let posts = 0;
+    const observe = (request) => {
+      if (request.method() === 'POST' && request.url().endsWith(`/${booking}/payments`)) posts += 1;
+    };
+    user.on('request',observe);
+    try {
+      await payPage(user,booking);
+      await user.evaluate(() => sessionStorage.clear());
+      await user.reload();
+      await present(user,'Đang xử lý');
+      await payButton(user,'Kiểm tra trạng thái').click();
+      await present(user,'Đang xử lý');
+      assert.equal(await payButton(user,'Gửi lại cùng yêu cầu').count(),0);
+      assert.equal(await payButton(user).count(),0);
+      assert.equal(posts,0);
+      await age(targetId);
+      const result = await recover(targetId);
+      assert.deepEqual(result,{payment_id:targetId,recovered:true});
+      assert.deepEqual((await rows(booking)).map((row) => [row.id,row.status]),[[targetId,'FAILED']]);
+      assert.deepEqual((await rows(bookings.unitOther)).map((row) => [row.id,row.status]),[[outsideId,'PENDING']]);
+      assert.equal((await recover(targetId)).recovered,false);
+    } finally { user.off('request',observe); }
+  });
 
   const guest = await browser.newPage({ viewport: { width: 360, height: 850 } });
   await guest.goto(primary + '/services');
@@ -182,6 +224,37 @@ try {
   await guest.getByRole('heading', { name: 'Dịch vụ kiểm thử B', exact: true }).waitFor();
   assert.equal(await pageWidth(guest), true);
   console.log('Public catalog real-mode smoke: both PostgreSQL fixture rows visible');
+  await runCase(['H12/TC-19'], 'public PostgreSQL catalog fields and live reload checked against the original H12 no-CTA criterion', async () => {
+    const image = 'https://catalog-image.example.test/fixture.png';
+    const pixels = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l6sAAAAASUVORK5CYII=','base64');
+    await guest.route(image,(route) => route.fulfill({contentType:'image/png',body:pixels}));
+    const first = guest.locator('article').filter({hasText:'Dịch vụ kiểm thử A'});
+    const second = guest.locator('article').filter({hasText:'Dịch vụ kiểm thử B'});
+    try {
+      await sql.query('UPDATE booking.hotel_services SET image_url=$1 WHERE id=$2',[image,fixtureCatalog]);
+      const fetched = guest.waitForResponse((res) => res.url() === backend + '/api/v1/services' && res.status() === 200);
+      await guest.reload();
+      const reply = await fetched;
+      assert.ok(!(await reply.request().allHeaders()).authorization);
+      await first.getByText('Đang khả dụng',{exact:true}).waitFor();
+      await second.getByText('Tạm không khả dụng',{exact:true}).waitFor();
+      assert.equal((await first.locator('strong').textContent()).replace(/\D/g,''),'120000');
+      assert.equal((await second.locator('strong').textContent()).replace(/\D/g,''),'0');
+      await first.getByText('Mục tổng hợp dùng để kiểm tra dịch vụ có giá.',{exact:true}).waitFor();
+      await first.scrollIntoViewIfNeeded();
+      await guest.waitForFunction((url) => [...document.images].some((img) => img.src === url && img.naturalWidth > 0),image);
+      await sql.query("UPDATE booking.hotel_services SET description='Synthetic reload revision' WHERE id=$1",[fixtureCatalog]);
+      await guest.reload();
+      await first.getByText('Synthetic reload revision',{exact:true}).waitFor();
+      await guest.screenshot({path:join(evidence,'public-catalog-reload.png')});
+      const actionCount = await first.getByRole('link',{name:'Đặt dịch vụ'}).count();
+      if (actionCount) console.log('H12/TC-19 original no-CTA criterion: Milestone 003 ordering link is visible for an available service');
+      assert.equal(actionCount,0);
+    } finally {
+      await sql.query("UPDATE booking.hotel_services SET image_url=NULL,description='Mục tổng hợp dùng để kiểm tra dịch vụ có giá.' WHERE id=$1",[fixtureCatalog]);
+      await guest.unroute(image);
+    }
+  });
   await runCase(['H12/TC-20'], 'public real catalog delay and retry, broken/null images, keyboard and responsive layout', async () => {
     await sql.query("UPDATE booking.hotel_services SET image_url=$1 WHERE id=$2", ['https://catalog-image.example.test/broken.png',fixtureCatalog]);
     let hits = 0;
