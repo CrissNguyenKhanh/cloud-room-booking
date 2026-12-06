@@ -13,6 +13,10 @@ const listQuery = z.strictObject({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
+const loyaltyQuery = z.strictObject({
+  page: z.coerce.number().int().min(1).max(2_147_483_647).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+});
 const roleOf = (role) => typeof role === 'string' ? role.trim().toUpperCase() : '';
 const customer = (role) => ['USER', 'CUSTOMER'].includes(roleOf(role));
 const knownRoles = new Set(['USER','CUSTOMER','MANAGER','ADMIN','RECEPTIONIST','HOUSEKEEPING','SUPPORT']);
@@ -36,7 +40,7 @@ async function membershipQuery(operation) {
   }
 }
 
-export function createMembershipController(repository, identityClient) {
+export function createMembershipController(repository, identityClient, loyaltyRepository) {
   async function verifyCustomer(userId, requestId) {
     const profile = await identityClient.assertActive(userId, requestId).catch((cause) => {
       if (cause instanceof ApiError && ['ACCOUNT_LOCKED','ACCOUNT_NOT_AVAILABLE'].includes(cause.code)) throw cause;
@@ -73,6 +77,19 @@ export function createMembershipController(repository, identityClient) {
         throw new ApiError(409, 'MEMBERSHIP_STATUS_CONFLICT', 'Trạng thái hoặc phiên bản đã thay đổi. Hãy tải lại hồ sơ.');
       }
       res.json({ data: result });
+    },
+    ownLoyalty: async (req, res) => {
+      const userId = authorize(req, canReadOwn);
+      const query = loyaltyQuery.parse(req.query);
+      res.json({ data: await membershipQuery(loyaltyRepository.summary({ userId }, query)) });
+    },
+    staffLoyalty: async (req, res) => {
+      authorize(req, canManage);
+      const membershipId = uuid.parse(req.params.id);
+      const query = loyaltyQuery.parse(req.query);
+      const data = await membershipQuery(loyaltyRepository.summary({ membershipId }, query));
+      if (!data) throw missing();
+      res.json({ data });
     },
     list: async (req, res) => {
       authorize(req, canManage);

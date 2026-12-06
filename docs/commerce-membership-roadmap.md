@@ -28,7 +28,7 @@ Phạm Công Hiền phụ trách Commerce & Membership trong Booking Service, sc
 | 005 | Service Administration | Triển khai nội bộ từ checkpoint 004. Role/giả định tích hợp nhóm vẫn PROPOSED. Runtime nội bộ PASS. [Đặc tả](../specs/005-service-administration/spec.md) · [Backlog](../specs/005-service-administration/runtime-backlog.md) |
 | 006 | Billing Integration | Tổng kết chi phí read-only. Nghiệm thu nội bộ 001–006 đạt 52/52. Settlement, checkout và phối hợp RBAC vẫn PROPOSED. [Đặc tả 006](../specs/006-billing-integration/spec.md) · [Runtime 001–005](../specs/005-service-administration/runtime-acceptance.md) |
 | 007 | Membership Profile | Nghiệm thu nội bộ 9/9. Runtime tích lũy 61/61. [Final review](../specs/007-membership-profile/final-review.md) |
-| 008 | Loyalty Points | PROPOSED |
+| 008 | Loyalty Points | Phát triển nội bộ. Policy, migration và tích hợp chung còn đề xuất. [Đặc tả](../specs/008-loyalty-points/spec.md) |
 | 009 | Membership Tiers & Benefits | PROPOSED |
 | 010 | Refunds | PROPOSED |
 | 011 | Invoices | PROPOSED |

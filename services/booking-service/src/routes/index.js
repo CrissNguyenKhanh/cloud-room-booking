@@ -28,10 +28,12 @@ export function createRoutes({ controller, mediaController, reviewController, se
     next();
   });
   router.get("/api/v1/membership/me", auth, asyncHandler(membership.own));
+  router.get("/api/v1/membership/me/loyalty", auth, asyncHandler(membership.ownLoyalty));
   router.post("/api/v1/membership/me/enrollment", auth, asyncHandler(membership.enroll));
   router.patch("/api/v1/membership/me/status", auth, asyncHandler(membership.updateStatus));
   router.get("/api/v1/membership/manage", auth, asyncHandler(membership.list));
   router.get("/api/v1/membership/manage/:id", auth, asyncHandler(membership.detail));
+  router.get("/api/v1/membership/manage/:id/loyalty", auth, asyncHandler(membership.staffLoyalty));
   router.get("/api/v1/rooms", asyncHandler(controller.listRooms));
   router.get("/api/v1/services", asyncHandler(serviceCatalogController.list));
   router.get("/api/v1/services/admin", auth, requireServiceCatalogAdmin, asyncHandler(serviceCatalogAdmin.list));
