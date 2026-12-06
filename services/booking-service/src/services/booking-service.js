@@ -168,12 +168,17 @@ export class BookingService {
       if (!admin && !canCancel(booking.check_in_date, this.clock())) {
         throw new ApiError(409, 'CANCELLATION_WINDOW_PASSED', 'Chỉ được hủy trước giờ nhận phòng ít nhất 24 giờ');
       }
-      const cancelled = await this.repository.markCancelled(db, id, reason);
-      const event = await this.repository.insertOutbox(db, { eventType: 'BOOKING_CANCELLED', aggregateId: id,
-        userId: booking.user_id, payload: { booking_id: id, booking_code: booking.booking_code, room_id: booking.room_id,
-          check_in_date: booking.check_in_date, check_out_date: booking.check_out_date, reason, cancelled_by: admin ? 'ADMIN' : 'USER' } });
-      return { booking: cancelled, eventId: event.event_id, replayed: false };
+      return this.cancelLockedBooking(db, booking, reason, admin ? 'ADMIN' : 'USER');
     });
+  }
+
+  async cancelLockedBooking(db, booking, reason, cancelledBy) {
+    const id = booking.id;
+    const cancelled = await this.repository.markCancelled(db, id, reason);
+    const event = await this.repository.insertOutbox(db, { eventType: 'BOOKING_CANCELLED', aggregateId: id,
+      userId: booking.user_id, payload: { booking_id: id, booking_code: booking.booking_code, room_id: booking.room_id,
+        check_in_date: booking.check_in_date, check_out_date: booking.check_out_date, reason, cancelled_by: cancelledBy } });
+    return { booking: cancelled, eventId: event.event_id, replayed: false };
   }
 
   // ---------- Admin ----------

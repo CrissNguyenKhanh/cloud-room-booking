@@ -13,6 +13,7 @@ import { ServiceOrderService } from '../../services/booking-service/src/modules/
 import { ServiceOrderManagementRepository } from '../../services/booking-service/src/modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from '../../services/booking-service/src/modules/commerce/service-order-management-service.js';
 import { seedCatalogFixtures, assertCatalogFixtureConfig } from '../../services/booking-service/scripts/seed-service-catalog-fixtures.js';
+import { verifyRefunds, verifyRefundUpgrade } from './refund-postgres.mjs';
 import { verifyTiers } from './tier-postgres.mjs';
 import { verifyLoyalty } from './loyalty-postgres.mjs';
 import { verifyMembership } from './membership-postgres.mjs';
@@ -129,6 +130,7 @@ const customer = randomUUID();
 const staff = randomUUID();
 const other = randomUUID();
 const tierCustomer = randomUUID();
+const refundCustomer = randomUUID();
 const roomId = randomUUID();
 const bookings = Object.fromEntries([
   'pgPayment', 'pgOrder', 'pgManagement', 'pgAdmin', 'success', 'failure', 'retry',
@@ -136,7 +138,7 @@ const bookings = Object.fromEntries([
   'cancelled', 'zero', 'testInvalid', 'unitOther', 'unitPaidThenCancelled', 'labCliPending',
   'billingFree', 'billingCancelled', 'billingPaid', 'billingPending', 'billingConcurrent',
   'loyaltySuccess', 'loyaltyFailure', 'loyaltyInactive', 'loyaltyResumed',
-  'tierSilver','tierGold','tierPlatinum','tierFailure'
+  'tierSilver','tierGold','tierPlatinum','tierFailure','refundFull'
 ].map((name) => [name, randomUUID()]));
 
 async function seedRoom(client, id) {
@@ -199,9 +201,9 @@ try {
     const loyaltyAmounts = { loyaltySuccess:25999, loyaltyFailure:100000, loyaltyInactive:30000, loyaltyResumed:40000 };
     const tierAmounts = { tierSilver:1000000, tierGold:2000000, tierPlatinum:3000000, tierFailure:7000000 };
     for (const [index, [name, id]] of Object.entries(bookings).entries()) {
-      const owner = Object.hasOwn(tierAmounts,name) ? tierCustomer : Object.hasOwn(loyaltyAmounts,name) ? other : customer;
+      const owner = name === 'refundFull' ? refundCustomer : Object.hasOwn(tierAmounts,name) ? tierCustomer : Object.hasOwn(loyaltyAmounts,name) ? other : customer;
       await seedBooking(pool, id, roomId, owner, 10 + 3 * index, name === 'cancelled' ? 'CANCELLED' : 'CONFIRMED',
-        name === 'zero' ? 0 : (tierAmounts[name] ?? loyaltyAmounts[name] ?? 100000));
+        name === 'refundFull' ? 1000000 : name === 'zero' ? 0 : (tierAmounts[name] ?? loyaltyAmounts[name] ?? 100000));
     }
     const { loadConfig } = await import('../../services/booking-service/src/config/env.js');
     const real = createApp({ pool, config: loadConfig(demo) });
@@ -337,15 +339,24 @@ try {
     assert.equal(before.members[0].version,5);
     assert.match(before.members[0].membership_code,/^CS-[0-9A-F]{32}$/);
     assert.equal(before.payments[0].status,'SUCCEEDED');
-    const upgraded = (await migrate('booking-service',upgradeEnv)).trim().split(/\r?\n/).map(JSON.parse);
+    const upgraded = (await migrateBookingThrough(11)).trim().split(/\r?\n/).map(JSON.parse);
     assert.deepEqual(upgraded.map(({version}) => version),['011_loyalty_points.sql']);
-    assert.deepEqual(await ledger(old,'booking'),entries);
+    assert.deepEqual(await ledger(old,'booking'),entries.slice(0,11));
     for (const db of [pool,old]) {
       assert.equal((await db.query('SELECT count(*)::int AS n FROM booking.loyalty_point_transactions')).rows[0].n,0);
     }
-    assert.equal((await migrate('booking-service',upgradeEnv)).trim(),'');
+    assert.equal((await migrateBookingThrough(11)).trim(),'');
     assert.equal((await migrate('booking-service',cleanEnv)).trim(),'');
     assert.deepEqual(await snapshot(),before);
+  });
+
+  await verifyRefundUpgrade({
+    old, pool, customer, seedRoom, seedBooking, ledger, migrations,
+    migrateBoth: async () => [
+      await migrate('booking-service',upgradeEnv),
+      await migrate('booking-service',cleanEnv),
+      await migrate('booking-service',upgradeEnv),
+    ],
   });
 
   const accountHash = await bcrypt.hash(credentials.password, 4);
@@ -353,12 +364,13 @@ try {
     VALUES ($1,'customer@example.test',$4,'Commerce Customer','USER'),
     ($2,'staff@example.test',$4,'Commerce Staff','ADMIN'),
     ($3,'other@example.test',$4,'Commerce Other','USER'),
-    ($5,'tier@example.test',$4,'Tier Customer','USER')`, [customer, staff, other, accountHash,tierCustomer]);
+    ($5,'tier@example.test',$4,'Tier Customer','USER'),
+    ($6,'refund@example.test',$4,'Refund Customer','USER')`, [customer, staff, other, accountHash,tierCustomer,refundCustomer]);
   await seedCatalog(pool, cleanEnv, clean.target);
   const managed = randomUUID();
   await seedOrder(pool, managed, bookings.pgManagement, fixtureCatalog, 'Management fixture', 120000);
   await writeFile(join(temp, 'commerce-browser-fixture.json'),
-    JSON.stringify({ credentials, bookings, modes, customer, staff, other, tierCustomer, fixtureCatalog, cleanEnv: {
+    JSON.stringify({ credentials, bookings, modes, customer, staff, other, tierCustomer, refundCustomer, fixtureCatalog, cleanEnv: {
       IDENTITY_DATABASE_URL: clean.url, BOOKING_DATABASE_URL: clean.url, NOTIFICATION_DATABASE_URL: clean.url,
       PAYMENT_MOCK_LAB_TARGET: clean.target
     } }), { mode: 0o600 });
@@ -463,6 +475,7 @@ try {
   await verifyMembership({ pool, request, token, config:loadConfig(demo), staff });
   await verifyLoyalty({ pool, app:real, request, token, staff, seedRoom, seedBooking, fixtureCatalog });
   await verifyTiers({pool,app:real,request,token,staff,seedRoom,seedBooking,seedOrder,fixtureCatalog});
+  await verifyRefunds({pool,app:real,request,token,staff,other,seedRoom,seedBooking,fixtureCatalog});
 } finally {
   await Promise.all([pool.end(), old.end()]);
 }

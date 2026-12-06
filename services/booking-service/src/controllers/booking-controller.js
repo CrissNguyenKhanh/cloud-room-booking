@@ -109,6 +109,7 @@ export function createBookingController({ bookingService, paymentService, review
     }
   }
   return {
+    dispatchAfterCommit,
     // ----- Phòng (công khai) -----
     listRooms: async (_req, res) => res.json({ data: await repository.listRooms() }),
     searchRooms: async (req, res) => res.json(await bookingService.searchRooms(searchQuerySchema.parse(req.query))),

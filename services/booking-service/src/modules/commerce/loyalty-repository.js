@@ -16,7 +16,7 @@ export class LoyaltyRepository {
       CROSS JOIN LATERAL (
         SELECT COALESCE(sum(t.points_delta), 0)::text AS balance,
           COALESCE(sum(t.points_delta) FILTER (WHERE t.transaction_type = 'EARN'), 0)::text AS total_earned,
-          COALESCE(sum(t.points_delta) FILTER (WHERE t.transaction_type = 'EARN'), 0)::text AS qualifying_points,
+          COALESCE(sum(t.points_delta) FILTER (WHERE t.transaction_type IN ('EARN', 'REVERSAL')), 0)::text AS qualifying_points,
           count(*)::text AS total
         FROM booking.loyalty_point_transactions t WHERE t.membership_id = m.id
       ) totals
