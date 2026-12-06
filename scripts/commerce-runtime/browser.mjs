@@ -478,11 +478,21 @@ try {
     await user.screenshot({path:join(evidence,'billing-customer-mobile.png')});
 
     const endpoint = backend + `/api/v1/payments/bookings/${booking}/summary`;
-    await user.route(endpoint,(route) => route.abort('failed'),{times:1});
     await user.setViewportSize({width:1280,height:850});
     await user.reload();
-    await open();
+    await present(user,'Đã thanh toán');
+    const refreshPayment = payButton(user,'Kiểm tra trạng thái');
+    await refreshPayment.locator('xpath=self::button[not(@disabled)]').waitFor();
     const error = user.getByRole('alert').filter({hasText:'Không thể tải tổng kết chi phí'});
+    await sql.query('ALTER TABLE booking.service_orders RENAME TO service_orders_unavailable_ci');
+    try {
+      const failed = user.waitForResponse((response) => response.url() === endpoint && response.status() === 500);
+      await open();
+      assert.equal((await (await failed).json()).error.code,'INTERNAL_ERROR');
+      await error.waitFor();
+    } finally {
+      await sql.query('ALTER TABLE booking.service_orders_unavailable_ci RENAME TO service_orders');
+    }
     await error.getByRole('button',{name:'Thử lại'}).click();
     await amount(user,'room-paid',100000);
     await amount(user,'service-due',120000);
