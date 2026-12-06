@@ -19,7 +19,7 @@ concurrency:
 jobs:
   verification:
     if: github.ref == 'refs/heads/test/commerce-runtime-verification'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
       FE_SHA: af5e9289a0b480a57b647d3394e7cdc7028c7ec2
@@ -88,8 +88,9 @@ jobs:
           VITE_USE_MOCK_API=true npm --prefix "$RUNNER_TEMP/commerce-fe" run test:run -- --maxWorkers=2 2>&1 | tee runtime-evidence/frontend-regression.log
           VITE_USE_MOCK_API=false npm --prefix "$RUNNER_TEMP/commerce-fe" run build 2>&1 | tee runtime-evidence/frontend-build.log
       - name: Browser with real services and database
-        if: ${{ !cancelled() && steps.fe.outcome == 'success' && steps.pg.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.fe.outcome == 'success' }}
         run: |
+          test -f "$RUNNER_TEMP/commerce-browser-fixture.json"
           npm install --prefix "$RUNNER_TEMP/commerce-playwright" --no-audit --no-fund playwright@1.57.0
           "$RUNNER_TEMP/commerce-playwright/node_modules/.bin/playwright" install --with-deps chromium
           node scripts/commerce-runtime/browser.mjs

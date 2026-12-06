@@ -6,12 +6,14 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { configFor, evidence, names, Pool, requireDisposableRunner, requireService, root, runCase, temp } from './support.mjs';
 import { createApp } from '../../services/booking-service/src/app.js';
+import '../../services/booking-service/src/config/database.js';
 import { BookingRepository } from '../../services/booking-service/src/repositories/booking-repository.js';
 import { ServiceOrderRepository } from '../../services/booking-service/src/modules/commerce/service-order-repository.js';
 import { ServiceOrderService } from '../../services/booking-service/src/modules/commerce/service-order-service.js';
 import { ServiceOrderManagementRepository } from '../../services/booking-service/src/modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from '../../services/booking-service/src/modules/commerce/service-order-management-service.js';
 import { seedCatalogFixtures, assertCatalogFixtureConfig } from '../../services/booking-service/scripts/seed-service-catalog-fixtures.js';
+import { supplemental } from './supplemental.mjs';
 
 requireDisposableRunner();
 const exec = promisify(execFile);
@@ -337,6 +339,8 @@ try {
     const after = await request(real).get('/api/v1/services').expect(200);
     assert.deepEqual(after.body, before.body);
   });
+  await supplemental({ pool, clean, demo, app: real, request, token, customer, staff, other, roomId, bookings,
+    seeds: { seedRoom, seedBooking, seedOrder }, paymentQuery, post, get, config: loadConfig(demo), fixtureCatalog });
 } finally {
   await Promise.all([pool.end(), old.end()]);
 }
