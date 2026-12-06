@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
-      FE_SHA: 16ab679ce0946c3b7a0e802a7ba27275ea613536
+      FE_SHA: 0d17312ac0fe25c0418ec92bc24c8d68fdfb1daf
       BE_REFUND_SOURCE: ceacc5ed1cf1ed40ea2f28aee179c12a017da16d
       BE_CHECKPOINT: d230d52b2e4c92b1dd3c657506505dc54b156106
       NODE_ENV: test

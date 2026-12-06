@@ -66,12 +66,15 @@ export async function verifyRefundBrowser({browser,manager,login,primary,backend
       await customer.goto(primary + '/booking/success/' + booking);
       await customer.getByRole('heading',{name:'Đặt phòng đã được hủy.'}).waitFor();
       await customer.getByRole('heading',{name:'Đã hoàn tiền MOCK'}).waitFor();
+      await customer.getByRole('heading',{name:'Thanh toán gốc',exact:true}).waitFor();
+      await customer.getByText('Thanh toán MOCK gốc đã thành công.',{exact:true}).waitFor();
       await customer.getByRole('button',{name:'Xem tổng kết chi phí',exact:true}).click();
       for (const [field,value] of [['room-gross',1000000],['room-refunded',1000000],['room-paid',0],['total-due',0]]) {
         const amount = new Intl.NumberFormat('vi-VN',{style:'currency',currency:'VND'}).format(value);
         await customer.locator(`[data-billing="${field}"]`).filter({hasText:amount}).waitFor();
       }
       assert.equal(await pageWidth(customer),true);
+      await customer.evaluate(() => window.scrollTo(0,0));
       await customer.screenshot({path:join(evidence,'refund-customer-billing-mobile.png'),fullPage:true});
       await customer.goto(profile);
       await tier('Standard');
@@ -84,6 +87,7 @@ export async function verifyRefundBrowser({browser,manager,login,primary,backend
         await customer.setViewportSize({width,height:850});
         assert.equal(await pageWidth(customer),true);
       }
+      await customer.evaluate(() => window.scrollTo(0,0));
       await customer.screenshot({path:join(evidence,'refund-customer-tier-mobile.png'),fullPage:true});
       const {rows:[data]} = await sql.query(`SELECT b.status AS booking,p.status,p.amount::text,
         (SELECT count(*)::int FROM booking.refunds WHERE payment_id=p.id) AS refunds,
