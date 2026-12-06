@@ -91,7 +91,7 @@ jobs:
         run: |
           set -o pipefail
           VITE_USE_MOCK_API=true npm --prefix "$RUNNER_TEMP/commerce-fe" run test:run -- --maxWorkers=2 2>&1 | tee runtime-evidence/frontend-regression.log
-          VITE_USE_MOCK_API=false npm --prefix "$RUNNER_TEMP/commerce-fe" run build 2>&1 | tee runtime-evidence/frontend-build.log
+          NODE_ENV=production VITE_USE_MOCK_API=false npm --prefix "$RUNNER_TEMP/commerce-fe" run build 2>&1 | tee runtime-evidence/frontend-build.log
       - name: Browser with real services and database
         if: ${{ !cancelled() && steps.fe_regression.outcome == 'success' }}
         run: |
