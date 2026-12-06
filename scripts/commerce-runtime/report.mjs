@@ -5,7 +5,7 @@ import { evidence, record } from './support.mjs';
 const inventory = {
   H02: [2,3,4,6,7,8,12,13,16,17,18,19,20,21,22,24,25,26,27,28,29,30,32,33],
   H12: [10,15,16,17,18,19,20,22],
-  '003': [16,17,18,19], '004': [13,14,15,16], '005': [9,10,11,12], '006': [1,2,3,4,5,6,7,8], '007': [1,2,3,4,5,6,7,8,9], '008': [1,2,3,4,5,6,7,8,9,10,11]
+  '003': [16,17,18,19], '004': [13,14,15,16], '005': [9,10,11,12], '006': [1,2,3,4,5,6,7,8], '007': [1,2,3,4,5,6,7,8,9], '008': [1,2,3,4,5,6,7,8,9,10,11], '009': [1,2,3,4,5,6]
 };
 const ids = Object.entries(inventory).flatMap(([milestone, tests]) =>
   tests.map((test) => `${milestone}/TC-${String(test).padStart(2,'0')}`));
@@ -19,7 +19,7 @@ for (const row of executed) {
   unique.set(row.id, row);
 }
 const regressionId = '006/TC-08';
-const legacyIds = ids.filter((id) => !id.startsWith('006/') && !id.startsWith('007/') && !id.startsWith('008/'));
+const legacyIds = ids.filter((id) => /^(H02|H12|003|004|005)\//.test(id));
 const regressionStatus = (legacyIds.every((id) => unique.get(id)?.status === 'PASS') &&
   env.BACKEND_REGRESSION === 'success' && env.FRONTEND_REGRESSION === 'success' &&
   env.POSTGRES_HARNESSES === 'success') ? 'PASS' : 'FAIL';
@@ -28,18 +28,25 @@ await record([regressionId], regressionStatus, regressionLabel);
 unique.set(regressionId, { id: regressionId, status: regressionStatus, label: regressionLabel,
   sha: env.GITHUB_SHA, runId: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT });
 const membershipId = '007/TC-09';
-const priorIds = ids.filter((id) => !id.startsWith('007/') && !id.startsWith('008/'));
+const priorIds = [...legacyIds,...ids.filter((id) => id.startsWith('006/'))];
 const membershipRegression = priorIds.every((id) => unique.get(id)?.status === 'PASS') ? 'PASS' : 'FAIL';
 const membershipLabel = '52 prior runtime cases, BE/FE full suites, syntax and production build';
 await record([membershipId], membershipRegression, membershipLabel);
 unique.set(membershipId, { id:membershipId, status:membershipRegression, label:membershipLabel,
   sha:env.GITHUB_SHA, runId:env.GITHUB_RUN_ID, attempt:env.GITHUB_RUN_ATTEMPT });
 const loyaltyId = '008/TC-11';
-const previous = ids.filter((id) => !id.startsWith('008/'));
+const previous = [...priorIds,...ids.filter((id) => id.startsWith('007/'))];
 const loyaltyRegression = previous.every((id) => unique.get(id)?.status === 'PASS') ? 'PASS' : 'FAIL';
 const loyaltyLabel = '61 prior runtime cases, full suites, syntax and production build';
 await record([loyaltyId], loyaltyRegression, loyaltyLabel);
 unique.set(loyaltyId, { id:loyaltyId, status:loyaltyRegression, label:loyaltyLabel,
+  sha:env.GITHUB_SHA, runId:env.GITHUB_RUN_ID, attempt:env.GITHUB_RUN_ATTEMPT });
+const tierId = '009/TC-06';
+const earlier = [...previous,...ids.filter((id) => id.startsWith('008/'))];
+const tierRegression = earlier.every((id) => unique.get(id)?.status === 'PASS') ? 'PASS' : 'FAIL';
+const tierLabel = '72 prior runtime cases, full suites, syntax and production build';
+await record([tierId], tierRegression, tierLabel);
+unique.set(tierId, { id:tierId, status:tierRegression, label:tierLabel,
   sha:env.GITHUB_SHA, runId:env.GITHUB_RUN_ID, attempt:env.GITHUB_RUN_ATTEMPT });
 const status = { PASS: 0, FAIL: 0, BLOCKED_ENVIRONMENT: 0, NOT_RUN: 0 };
 const workflow = `${env.GITHUB_SERVER_URL ?? 'https://github.com'}/${env.GITHUB_REPOSITORY ?? 'CrissNguyenKhanh/cloud-room-booking'}/actions/runs/${env.GITHUB_RUN_ID ?? ''}`;
@@ -63,5 +70,7 @@ const priorPass = priorIds.filter((id) => unique.get(id)?.status === 'PASS').len
 const membershipPass = entries.filter((item) => item.id.startsWith('007/') && item.status === 'PASS').length;
 const previousPass = previous.filter((id) => unique.get(id)?.status === 'PASS').length;
 const loyaltyPass = entries.filter((entry) => entry.id.startsWith('008/') && entry.status === 'PASS').length;
-console.log(JSON.stringify({ ...status, legacyPass, billingPass, priorPass, membershipPass, previousPass, loyaltyPass }));
+const earlierPass = earlier.filter((id) => unique.get(id)?.status === 'PASS').length;
+const tierPass = entries.filter((entry) => entry.id.startsWith('009/') && entry.status === 'PASS').length;
+console.log(JSON.stringify({ ...status, legacyPass, billingPass, priorPass, membershipPass, previousPass, loyaltyPass, earlierPass, tierPass }));
 if (status.PASS !== ids.length) process.exitCode = 1;

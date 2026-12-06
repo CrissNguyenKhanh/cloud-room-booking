@@ -6,12 +6,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { configFor, evidence, Pool, record, requireDisposableRunner, root, runCase, temp } from './support.mjs';
 
+import { verifyTierBrowser } from './tier-browser.mjs';
 import { verifyLoyaltyBrowser } from './loyalty-browser.mjs';
 import { verifyMembershipBrowser } from './membership-browser.mjs';
 
 requireDisposableRunner();
 const manifest = await readFile(join(temp, 'commerce-browser-fixture.json'), 'utf8').then(JSON.parse);
-const { credentials, bookings, modes, fixtureCatalog, customer, other } = manifest;
+const { credentials, bookings, modes, fixtureCatalog, customer, other, tierCustomer } = manifest;
 const { url, target } = configFor('commerce_clean');
 assert.ok(Object.values(manifest.cleanEnv).includes(url));
 assert.equal(manifest.cleanEnv.PAYMENT_MOCK_LAB_TARGET, target);
@@ -87,7 +88,7 @@ try {
     await Promise.all([primary, 'http://127.0.0.1:3001/ready', backend + '/ready', 'http://127.0.0.1:3003/ready'].map(ready));
     browser = await chromium.launch();
   } catch {
-    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-16','H02/TC-18','H02/TC-32','H12/TC-19','H12/TC-20','003/TC-19','004/TC-16','005/TC-12','006/TC-07','007/TC-07','007/TC-08','008/TC-09','008/TC-10'],
+    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-16','H02/TC-18','H02/TC-32','H12/TC-19','H12/TC-20','003/TC-19','004/TC-16','005/TC-12','006/TC-07','007/TC-07','007/TC-08','008/TC-09','008/TC-10','009/TC-04','009/TC-05'],
       'BLOCKED_ENVIRONMENT', 'real services or Chromium startup unavailable');
     throw new Error('Browser environment did not start');
   }
@@ -519,6 +520,7 @@ try {
   await verifyLoyaltyBrowser({
     browser, manager, login, sql, primary, backend, pageWidth, customer, other, bookings, payPage, payButton, present,
   });
+  await verifyTierBrowser({browser,manager,login,primary,backend,sql,bookings,tierCustomer,payPage,payButton,present,pageWidth});
 } finally {
   await browser?.close();
   for (const child of services) child.kill();

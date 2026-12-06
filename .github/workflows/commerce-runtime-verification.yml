@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
-      FE_SHA: 751dd203c21d806636de933ce5c0cd67e8022b4b
+      FE_SHA: 7752aaedb4ce219236d25e03ec4e4a80195a0ccc
       BE_CHECKPOINT: d230d52b2e4c92b1dd3c657506505dc54b156106
       NODE_ENV: test
       PGHOST: 127.0.0.1

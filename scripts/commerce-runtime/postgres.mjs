@@ -13,6 +13,7 @@ import { ServiceOrderService } from '../../services/booking-service/src/modules/
 import { ServiceOrderManagementRepository } from '../../services/booking-service/src/modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from '../../services/booking-service/src/modules/commerce/service-order-management-service.js';
 import { seedCatalogFixtures, assertCatalogFixtureConfig } from '../../services/booking-service/scripts/seed-service-catalog-fixtures.js';
+import { verifyTiers } from './tier-postgres.mjs';
 import { verifyLoyalty } from './loyalty-postgres.mjs';
 import { verifyMembership } from './membership-postgres.mjs';
 import { verifyBilling } from './billing-postgres.mjs';
@@ -127,13 +128,15 @@ const fixtureCatalog = '6e1ffcda-aa3a-47b4-8611-c794b340dc32';
 const customer = randomUUID();
 const staff = randomUUID();
 const other = randomUUID();
+const tierCustomer = randomUUID();
 const roomId = randomUUID();
 const bookings = Object.fromEntries([
   'pgPayment', 'pgOrder', 'pgManagement', 'pgAdmin', 'success', 'failure', 'retry',
   'lostSuccess', 'lostFailure', 'browserOrder', 'browserNew', 'unitSuccess', 'race', 'failOnce',
   'cancelled', 'zero', 'testInvalid', 'unitOther', 'unitPaidThenCancelled', 'labCliPending',
   'billingFree', 'billingCancelled', 'billingPaid', 'billingPending', 'billingConcurrent',
-  'loyaltySuccess', 'loyaltyFailure', 'loyaltyInactive', 'loyaltyResumed'
+  'loyaltySuccess', 'loyaltyFailure', 'loyaltyInactive', 'loyaltyResumed',
+  'tierSilver','tierGold','tierPlatinum','tierFailure'
 ].map((name) => [name, randomUUID()]));
 
 async function seedRoom(client, id) {
@@ -170,7 +173,7 @@ async function seedCatalog(client, env, target) {
 const modes = { [bookings.pgPayment]: 'FAIL_ONCE', [bookings.failure]: 'FAILURE',
   [bookings.retry]: 'FAIL_ONCE', [bookings.lostFailure]: 'FAIL_ONCE', [bookings.failOnce]: 'FAIL_ONCE',
   [bookings.unitPaidThenCancelled]: 'FAILURE', [bookings.labCliPending]: 'FAIL_ONCE',
-  [bookings.billingPaid]: 'FAIL_ONCE', [bookings.loyaltyFailure]: 'FAILURE' };
+  [bookings.billingPaid]: 'FAIL_ONCE', [bookings.loyaltyFailure]: 'FAILURE', [bookings.tierFailure]: 'FAILURE' };
 const demo = { ...cleanEnv, PAYMENT_MOCK_DEMO_ENABLED: 'true', PAYMENT_MOCK_LAB_TARGET: clean.target,
   PAYMENT_MOCK_FIXTURES: JSON.stringify(modes) };
 const harness = (file, options) => nodeFile(`services/booking-service/tests/${file}.integration.test.js`, { ...demo, ...options }, { harness: true });
@@ -194,10 +197,11 @@ try {
     await request(app).get('/ready').expect(200);
     await seedRoom(pool, roomId);
     const loyaltyAmounts = { loyaltySuccess:25999, loyaltyFailure:100000, loyaltyInactive:30000, loyaltyResumed:40000 };
+    const tierAmounts = { tierSilver:1000000, tierGold:2000000, tierPlatinum:3000000, tierFailure:7000000 };
     for (const [index, [name, id]] of Object.entries(bookings).entries()) {
-      const owner = Object.hasOwn(loyaltyAmounts,name) ? other : customer;
+      const owner = Object.hasOwn(tierAmounts,name) ? tierCustomer : Object.hasOwn(loyaltyAmounts,name) ? other : customer;
       await seedBooking(pool, id, roomId, owner, 10 + 3 * index, name === 'cancelled' ? 'CANCELLED' : 'CONFIRMED',
-        name === 'zero' ? 0 : (loyaltyAmounts[name] ?? 100000));
+        name === 'zero' ? 0 : (tierAmounts[name] ?? loyaltyAmounts[name] ?? 100000));
     }
     const { loadConfig } = await import('../../services/booking-service/src/config/env.js');
     const real = createApp({ pool, config: loadConfig(demo) });
@@ -348,12 +352,13 @@ try {
   await pool.query(`INSERT INTO identity.users(id,email,password_hash,full_name,role)
     VALUES ($1,'customer@example.test',$4,'Commerce Customer','USER'),
     ($2,'staff@example.test',$4,'Commerce Staff','ADMIN'),
-    ($3,'other@example.test',$4,'Commerce Other','USER')`, [customer, staff, other, accountHash]);
+    ($3,'other@example.test',$4,'Commerce Other','USER'),
+    ($5,'tier@example.test',$4,'Tier Customer','USER')`, [customer, staff, other, accountHash,tierCustomer]);
   await seedCatalog(pool, cleanEnv, clean.target);
   const managed = randomUUID();
   await seedOrder(pool, managed, bookings.pgManagement, fixtureCatalog, 'Management fixture', 120000);
   await writeFile(join(temp, 'commerce-browser-fixture.json'),
-    JSON.stringify({ credentials, bookings, modes, customer, staff, other, fixtureCatalog, cleanEnv: {
+    JSON.stringify({ credentials, bookings, modes, customer, staff, other, tierCustomer, fixtureCatalog, cleanEnv: {
       IDENTITY_DATABASE_URL: clean.url, BOOKING_DATABASE_URL: clean.url, NOTIFICATION_DATABASE_URL: clean.url,
       PAYMENT_MOCK_LAB_TARGET: clean.target
     } }), { mode: 0o600 });
@@ -457,6 +462,7 @@ try {
   await verifyBilling({ pool, app: real, request, token, customer, staff, other, bookings, fixtureCatalog, seedOrder, post });
   await verifyMembership({ pool, request, token, config:loadConfig(demo), staff });
   await verifyLoyalty({ pool, app:real, request, token, staff, seedRoom, seedBooking, fixtureCatalog });
+  await verifyTiers({pool,app:real,request,token,staff,seedRoom,seedBooking,seedOrder,fixtureCatalog});
 } finally {
   await Promise.all([pool.end(), old.end()]);
 }
