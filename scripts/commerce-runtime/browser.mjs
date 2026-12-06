@@ -228,6 +228,7 @@ try {
   });
 
   const guest = await browser.newPage({ viewport: { width: 360, height: 850 } });
+  guest.setDefaultTimeout(9000);
   await guest.goto(primary + '/services');
   await guest.getByRole('heading', { name: 'Dịch vụ kiểm thử A', exact: true }).waitFor();
   await guest.getByRole('heading', { name: 'Dịch vụ kiểm thử B', exact: true }).waitFor();
@@ -274,6 +275,8 @@ try {
       await action.click();
       await guest.waitForURL((url) => url.pathname === '/login');
       assert.deepEqual(await snapshot(),updated);
+      await guest.goto(primary + '/services');
+      await first.getByRole('heading').waitFor();
     } finally {
       await sql.query("UPDATE booking.hotel_services SET image_url=NULL,description='Mục tổng hợp dùng để kiểm tra dịch vụ có giá.' WHERE id=$1",[fixtureCatalog]);
       await guest.unroute(image);
@@ -308,6 +311,7 @@ try {
       await guest.getByRole('heading',{name:'Không thể tải danh mục dịch vụ',exact:true}).waitFor();
     } finally {
       release.resolve();
+      await guest.unroute(catalogUrl,hold);
       await sql.query('ALTER TABLE booking.hotel_services_unavailable_ci RENAME TO hotel_services');
     }
     const retry = guest.getByRole('button', { name:'Thử lại' });
@@ -330,7 +334,6 @@ try {
       assert.equal(await pageWidth(guest),true);
     }
     assert.ok(brokenImageRequests > 0);
-    await guest.unroute(catalogUrl,hold);
     await guest.setViewportSize({width:360,height:850});
     await guest.screenshot({path:join(evidence,'public-catalog.png')});
   });
