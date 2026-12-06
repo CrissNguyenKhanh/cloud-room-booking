@@ -9,3 +9,7 @@
 | TC-05 | 07,08 | 08,09 | T004/T006 | Chromium customer + Admin, retry, refund, Billing, print 360/1280. |
 | TC-06 | 09 | 10 | T002/T006 | Clean, upgrade 012→013, rerun và giữ Commerce snapshot. |
 | TC-07 | 09 | 11 | T005/T006/T007 | 85 case cũ, full suites, syntax và production build. |
+
+## Kết quả runtime
+
+7/7 case 011 và 85/85 hồi quy đạt. [Workflow, ảnh và checksum](final-review.md#postgresql-chromium-và-hồi-quy)
