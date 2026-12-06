@@ -84,7 +84,7 @@ try {
     await Promise.all([primary, 'http://127.0.0.1:3001/ready', backend + '/ready', 'http://127.0.0.1:3003/ready'].map(ready));
     browser = await chromium.launch();
   } catch {
-    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-16','H02/TC-18','H02/TC-32','H12/TC-19','H12/TC-20','003/TC-19','004/TC-16','005/TC-12'],
+    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-16','H02/TC-18','H02/TC-32','H12/TC-19','H12/TC-20','003/TC-19','004/TC-16','005/TC-12','006/TC-07'],
       'BLOCKED_ENVIRONMENT', 'real services or Chromium startup unavailable');
     throw new Error('Browser environment did not start');
   }
@@ -452,6 +452,55 @@ try {
       assert.equal(await pageWidth(manager),true);
     }
     await manager.screenshot({path:join(evidence,'catalog-admin.png')});
+  });
+  await runCase(['006/TC-07'], 'customer and staff read billing with true room payment, retry, reload and service snapshot', async () => {
+    assert.ok(orderId, 'Prior order flow must create the browser fixture');
+    const booking = bookings.browserOrder;
+    const amount = (page, field, value) => page.locator(`[data-billing="${field}"]`)
+      .filter({hasText:new RegExp('^' + new Intl.NumberFormat('vi-VN').format(value).replaceAll('.', '\\.') + '\\s*₫$')}).waitFor();
+    const open = () => user.getByRole('button',{name:'Xem tổng kết chi phí',exact:true}).click();
+    await user.setViewportSize({width:360,height:850});
+    await payPage(user,booking);
+    await open();
+    await amount(user,'total-charge',220000);
+    await amount(user,'total-paid',0);
+    await amount(user,'service-due',120000);
+    assert.equal(await pageWidth(user),true);
+
+    await payButton(user).click();
+    await present(user,'Đã thanh toán');
+    await amount(user,'total-paid',100000);
+    await amount(user,'total-due',120000);
+    const committed = await rows(booking);
+    assert.equal(committed.length,1);
+    assert.equal(committed[0].amount,100000);
+    assert.equal(committed[0].status,'SUCCEEDED');
+    await user.screenshot({path:join(evidence,'billing-customer-mobile.png')});
+
+    const endpoint = backend + `/api/v1/payments/bookings/${booking}/summary`;
+    await user.route(endpoint,(route) => route.abort('failed'),{times:1});
+    await user.setViewportSize({width:1280,height:850});
+    await user.reload();
+    await open();
+    const error = user.getByRole('alert').filter({hasText:'Không thể tải tổng kết chi phí'});
+    await error.getByRole('button',{name:'Thử lại'}).click();
+    await amount(user,'room-paid',100000);
+    await amount(user,'service-due',120000);
+    assert.equal(await pageWidth(user),true);
+    assert.deepEqual(await rows(booking),committed);
+
+    await manager.goto(primary + `/services/manage/${orderId}`);
+    await manager.getByRole('link',{name:'Xem tổng kết chi phí',exact:true}).click();
+    await manager.getByRole('heading',{name:'Tổng kết chi phí booking',exact:true}).waitFor();
+    for (const width of [1280,360]) {
+      await manager.setViewportSize({width,height:850});
+      await amount(manager,'total-charge',220000);
+      await amount(manager,'total-paid',100000);
+      await amount(manager,'total-due',120000);
+      assert.equal(await pageWidth(manager),true);
+    }
+    await manager.screenshot({path:join(evidence,'billing-staff-mobile.png')});
+    assert.deepEqual(await rows(booking),committed);
   });
 } finally {
   await browser?.close();

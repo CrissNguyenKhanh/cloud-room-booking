@@ -13,6 +13,7 @@ import { ServiceOrderService } from '../../services/booking-service/src/modules/
 import { ServiceOrderManagementRepository } from '../../services/booking-service/src/modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from '../../services/booking-service/src/modules/commerce/service-order-management-service.js';
 import { seedCatalogFixtures, assertCatalogFixtureConfig } from '../../services/booking-service/scripts/seed-service-catalog-fixtures.js';
+import { verifyBilling } from './billing-postgres.mjs';
 import { supplemental } from './supplemental.mjs';
 
 requireDisposableRunner();
@@ -113,7 +114,8 @@ const roomId = randomUUID();
 const bookings = Object.fromEntries([
   'pgPayment', 'pgOrder', 'pgManagement', 'pgAdmin', 'success', 'failure', 'retry',
   'lostSuccess', 'lostFailure', 'browserOrder', 'browserNew', 'unitSuccess', 'race', 'failOnce',
-  'cancelled', 'zero', 'testInvalid', 'unitOther', 'unitPaidThenCancelled', 'labCliPending'
+  'cancelled', 'zero', 'testInvalid', 'unitOther', 'unitPaidThenCancelled', 'labCliPending',
+  'billingFree', 'billingCancelled', 'billingPaid', 'billingPending', 'billingConcurrent'
 ].map((name) => [name, randomUUID()]));
 
 async function seedRoom(client, id) {
@@ -131,11 +133,11 @@ async function seedBooking(client, id, room, user, offset, status = 'CONFIRMED',
   `, [id, room, user, 'CI-' + id.slice(0,12), status, offset, amount]);
 }
 
-async function seedOrder(client, id, booking, serviceId, name, price) {
+async function seedOrder(client, id, booking, serviceId, name, price, quantity = 1) {
   await client.query(`
     INSERT INTO booking.service_orders(id,booking_id,service_id,user_id,service_name,quantity,unit_price,currency,idempotency_key)
-    VALUES ($1::uuid,$2,$3,$4,$5,1,$6,'VND',$1::uuid::text)
-  `, [id, booking, serviceId, customer, name, price]);
+    VALUES ($1::uuid,$2,$3,$4,$5,$7,$6,'VND',$1::uuid::text)
+  `, [id, booking, serviceId, customer, name, price, quantity]);
 }
 
 async function seedCatalog(client, env, target) {
@@ -149,7 +151,8 @@ async function seedCatalog(client, env, target) {
 
 const modes = { [bookings.pgPayment]: 'FAIL_ONCE', [bookings.failure]: 'FAILURE',
   [bookings.retry]: 'FAIL_ONCE', [bookings.lostFailure]: 'FAIL_ONCE', [bookings.failOnce]: 'FAIL_ONCE',
-  [bookings.unitPaidThenCancelled]: 'FAILURE', [bookings.labCliPending]: 'FAIL_ONCE' };
+  [bookings.unitPaidThenCancelled]: 'FAILURE', [bookings.labCliPending]: 'FAIL_ONCE',
+  [bookings.billingPaid]: 'FAIL_ONCE' };
 const demo = { ...cleanEnv, PAYMENT_MOCK_DEMO_ENABLED: 'true', PAYMENT_MOCK_LAB_TARGET: clean.target,
   PAYMENT_MOCK_FIXTURES: JSON.stringify(modes) };
 const harness = (file, options) => nodeFile(`services/booking-service/tests/${file}.integration.test.js`, { ...demo, ...options }, { harness: true });
@@ -374,6 +377,7 @@ try {
   });
   await supplemental({ pool, clean, demo, app: real, request, token, customer, staff, other, roomId, bookings,
     seeds: { seedRoom, seedBooking, seedOrder }, paymentQuery, post, get, config: loadConfig(demo), fixtureCatalog });
+  await verifyBilling({ pool, app: real, request, token, customer, staff, other, bookings, fixtureCatalog, seedOrder, post });
 } finally {
   await Promise.all([pool.end(), old.end()]);
 }

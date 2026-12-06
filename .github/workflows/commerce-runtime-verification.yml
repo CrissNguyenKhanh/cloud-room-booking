@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
-      FE_SHA: af5e9289a0b480a57b647d3394e7cdc7028c7ec2
+      FE_SHA: fb1ca87509fae0190b7d84086b6a65854b65d4df
       BE_CHECKPOINT: d230d52b2e4c92b1dd3c657506505dc54b156106
       NODE_ENV: test
       PGHOST: 127.0.0.1
@@ -63,6 +63,7 @@ jobs:
         id: pg
         run: node scripts/commerce-runtime/postgres.mjs
       - name: Backend full regression
+        id: be_regression
         if: ${{ !cancelled() }}
         run: |
           npm run check
@@ -78,6 +79,7 @@ jobs:
           test "$(git -C "$RUNNER_TEMP/commerce-fe" rev-parse HEAD)" = "$FE_SHA"
           npm --prefix "$RUNNER_TEMP/commerce-fe" ci
       - name: Frontend full regression and real build
+        id: fe_regression
         if: ${{ !cancelled() && steps.fe.outcome == 'success' }}
         env:
           VITE_IDENTITY_API_URL: http://127.0.0.1:3001
@@ -89,7 +91,7 @@ jobs:
           VITE_USE_MOCK_API=true npm --prefix "$RUNNER_TEMP/commerce-fe" run test:run -- --maxWorkers=2 2>&1 | tee runtime-evidence/frontend-regression.log
           VITE_USE_MOCK_API=false npm --prefix "$RUNNER_TEMP/commerce-fe" run build 2>&1 | tee runtime-evidence/frontend-build.log
       - name: Browser with real services and database
-        if: ${{ !cancelled() && steps.fe.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.fe_regression.outcome == 'success' }}
         run: |
           test -f "$RUNNER_TEMP/commerce-browser-fixture.json"
           npm install --prefix "$RUNNER_TEMP/commerce-playwright" --no-audit --no-fund playwright@1.57.0
@@ -97,6 +99,10 @@ jobs:
           node scripts/commerce-runtime/browser.mjs
       - name: Summarize acceptance evidence
         if: ${{ !cancelled() }}
+        env:
+          BACKEND_REGRESSION: ${{ steps.be_regression.outcome }}
+          FRONTEND_REGRESSION: ${{ steps.fe_regression.outcome }}
+          POSTGRES_HARNESSES: ${{ steps.pg.outcome }}
         run: node scripts/commerce-runtime/report.mjs
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
