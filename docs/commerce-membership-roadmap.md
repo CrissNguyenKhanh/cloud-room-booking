@@ -23,7 +23,7 @@ Phạm Công Hiền phụ trách Commerce & Membership trong Booking Service, sc
 | --- | --- | --- |
 | 001 | H02 Payment MOCK | Phase 1 · D-01–D-05 `APPROVED_BY_HIEN`. Implementation và Gate 3 local đã kiểm chứng. PostgreSQL/browser real mode `BLOCKED_ENVIRONMENT`. [H02 final review](../specs/001-h02-payment-mock/final-review.md) |
 | 002 | H12 Service Catalog | Phase 1 · H12-D01–D03 `APPROVED_BY_HIEN`. Implementation và Gate 3 local đã kiểm chứng. PostgreSQL/browser real mode `BLOCKED_ENVIRONMENT`. Migration 006 tạm. [H12 final review](../specs/002-h12-service-catalog/final-review.md) |
-| 003 | Service Ordering | PROPOSED |
+| 003 | Service Ordering | Checkpoint phát triển nội bộ. Local Verification PASS do Technical Reviewer chấp nhận. TC-16–TC-19 BLOCKED_ENVIRONMENT. 006 và 007 là TEMPORARY_MIGRATION_VERSION. [003 review](../specs/003-service-ordering/final-review.md) |
 | 004 | Service Order Management | PROPOSED |
 | 005 | Service Administration | PROPOSED |
 | 006 | Billing Integration | PROPOSED |
