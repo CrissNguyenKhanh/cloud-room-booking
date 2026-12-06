@@ -13,6 +13,7 @@ import { ServiceOrderService } from '../../services/booking-service/src/modules/
 import { ServiceOrderManagementRepository } from '../../services/booking-service/src/modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from '../../services/booking-service/src/modules/commerce/service-order-management-service.js';
 import { seedCatalogFixtures, assertCatalogFixtureConfig } from '../../services/booking-service/scripts/seed-service-catalog-fixtures.js';
+import { verifyLoyalty } from './loyalty-postgres.mjs';
 import { verifyMembership } from './membership-postgres.mjs';
 import { verifyBilling } from './billing-postgres.mjs';
 import { supplemental } from './supplemental.mjs';
@@ -87,8 +88,8 @@ async function migrate(service, env) {
   return nodeFile(`services/${service}/scripts/migrate.js`, env);
 }
 
-async function migrateBookingThrough009() {
-  const staged = await mkdtemp(join(temp, 'commerce-booking-009-'));
+async function migrateBookingThrough(version = 9) {
+  const staged = await mkdtemp(join(temp, 'commerce-booking-prefix-'));
   await mkdir(join(staged, 'scripts'));
   await mkdir(join(staged, 'src'));
   await mkdir(join(staged, 'db/migrations'), { recursive:true });
@@ -96,7 +97,7 @@ async function migrateBookingThrough009() {
   await copyFile(join(bookingRoot, 'scripts/migrate.js'), join(staged, 'scripts/migrate.js'));
   await cp(join(bookingRoot, 'src/config'), join(staged, 'src/config'), { recursive:true });
   await symlink(join(bookingRoot, 'node_modules'), join(staged, 'node_modules'), 'dir');
-  for (const file of (await migrations('booking-service')).slice(0,9)) {
+  for (const file of (await migrations('booking-service')).slice(0,version)) {
     await copyFile(join(bookingRoot, 'db/migrations', file), join(staged, 'db/migrations', file));
   }
   return nodeFile(join(staged, 'scripts/migrate.js'), upgradeEnv);
@@ -131,7 +132,8 @@ const bookings = Object.fromEntries([
   'pgPayment', 'pgOrder', 'pgManagement', 'pgAdmin', 'success', 'failure', 'retry',
   'lostSuccess', 'lostFailure', 'browserOrder', 'browserNew', 'unitSuccess', 'race', 'failOnce',
   'cancelled', 'zero', 'testInvalid', 'unitOther', 'unitPaidThenCancelled', 'labCliPending',
-  'billingFree', 'billingCancelled', 'billingPaid', 'billingPending', 'billingConcurrent'
+  'billingFree', 'billingCancelled', 'billingPaid', 'billingPending', 'billingConcurrent',
+  'loyaltySuccess', 'loyaltyFailure', 'loyaltyInactive', 'loyaltyResumed'
 ].map((name) => [name, randomUUID()]));
 
 async function seedRoom(client, id) {
@@ -168,7 +170,7 @@ async function seedCatalog(client, env, target) {
 const modes = { [bookings.pgPayment]: 'FAIL_ONCE', [bookings.failure]: 'FAILURE',
   [bookings.retry]: 'FAIL_ONCE', [bookings.lostFailure]: 'FAIL_ONCE', [bookings.failOnce]: 'FAIL_ONCE',
   [bookings.unitPaidThenCancelled]: 'FAILURE', [bookings.labCliPending]: 'FAIL_ONCE',
-  [bookings.billingPaid]: 'FAIL_ONCE' };
+  [bookings.billingPaid]: 'FAIL_ONCE', [bookings.loyaltyFailure]: 'FAILURE' };
 const demo = { ...cleanEnv, PAYMENT_MOCK_DEMO_ENABLED: 'true', PAYMENT_MOCK_LAB_TARGET: clean.target,
   PAYMENT_MOCK_FIXTURES: JSON.stringify(modes) };
 const harness = (file, options) => nodeFile(`services/booking-service/tests/${file}.integration.test.js`, { ...demo, ...options }, { harness: true });
@@ -191,9 +193,11 @@ try {
     const app = createApp({ pool, config: { serviceName: 'booking-service', nodeEnv: 'test' } });
     await request(app).get('/ready').expect(200);
     await seedRoom(pool, roomId);
+    const loyaltyAmounts = { loyaltySuccess:25999, loyaltyFailure:100000, loyaltyInactive:30000, loyaltyResumed:40000 };
     for (const [index, [name, id]] of Object.entries(bookings).entries()) {
-      await seedBooking(pool, id, roomId, customer, 10 + 3 * index, name === 'cancelled' ? 'CANCELLED' : 'CONFIRMED',
-        name === 'zero' ? 0 : 100000);
+      const owner = Object.hasOwn(loyaltyAmounts,name) ? other : customer;
+      await seedBooking(pool, id, roomId, owner, 10 + 3 * index, name === 'cancelled' ? 'CANCELLED' : 'CONFIRMED',
+        name === 'zero' ? 0 : (loyaltyAmounts[name] ?? 100000));
     }
     const { loadConfig } = await import('../../services/booking-service/src/config/env.js');
     const real = createApp({ pool, config: loadConfig(demo) });
@@ -273,8 +277,8 @@ try {
   await runCase(['005/TC-09'], 'upgrade 008 to 009 through production runner, rerun and verify snapshots', async () => {
     assert.match((await ledger(pool, 'booking'))[8], /^009_/);
     assert.equal((await ledger(old, 'booking')).length, 8);
-    assert.match(await migrateBookingThrough009(), /009_service_catalog_administration\.sql/);
-    assert.equal((await migrateBookingThrough009()).trim(), '');
+    assert.match(await migrateBookingThrough(), /009_service_catalog_administration\.sql/);
+    assert.equal((await migrateBookingThrough()).trim(), '');
     const { rows: [service] } = await old.query(
       'SELECT version::int AS version, updated_at, updated_by FROM booking.hotel_services WHERE id=$1', [priorService]);
     assert.deepEqual(service, { version: 0, updated_at: null, updated_by: null });
@@ -288,10 +292,10 @@ try {
     assert.deepEqual(await ledger(pool, 'booking'), booking);
     assert.deepEqual(await ledger(old, 'booking'), booking.slice(0,9));
     assert.equal((await old.query("SELECT to_regclass('booking.memberships') AS relation")).rows[0].relation,null);
-    const upgraded = (await migrate('booking-service', upgradeEnv)).trim().split(/\r?\n/).map(JSON.parse);
+    const upgraded = (await migrateBookingThrough(10)).trim().split(/\r?\n/).map(JSON.parse);
     assert.deepEqual(upgraded.map((item) => item.version),['010_memberships.sql']);
-    assert.deepEqual(await ledger(old, 'booking'),booking);
-    assert.equal((await migrate('booking-service', upgradeEnv)).trim(),'');
+    assert.deepEqual(await ledger(old, 'booking'),booking.slice(0,10));
+    assert.equal((await migrateBookingThrough(10)).trim(),'');
     assert.equal((await migrate('booking-service', cleanEnv)).trim(),'');
     const { rows: [member] } = await old.query(
       'INSERT INTO booking.memberships(user_id) VALUES($1) RETURNING id,membership_code,status,version,joined_at,updated_at',[customer]);
@@ -313,6 +317,31 @@ try {
       [oldOrder])).rows[0],baselineOrder);
     assert.deepEqual((await old.query('SELECT id,membership_code,status,version,joined_at,updated_at FROM booking.memberships WHERE id=$1',
       [member.id])).rows[0],member);
+  });
+
+  await runCase(['008/TC-08'], '011 clean and 010 upgrade preserve Commerce data, keep empty ledger and safely rerun', async () => {
+    const entries = await migrations('booking-service');
+    assert.deepEqual(await ledger(pool,'booking'),entries);
+    assert.deepEqual(await ledger(old,'booking'),entries.slice(0,10));
+    const snapshot = () => old.query(`SELECT
+      (SELECT jsonb_agg(to_jsonb(b) ORDER BY id) FROM booking.bookings b) AS bookings,
+      (SELECT jsonb_agg(to_jsonb(p) ORDER BY id) FROM booking.payments p) AS payments,
+      (SELECT jsonb_agg(to_jsonb(o) ORDER BY id) FROM booking.service_orders o) AS orders,
+      (SELECT jsonb_agg(to_jsonb(m) ORDER BY id) FROM booking.memberships m) AS members`).then(({rows}) => rows[0]);
+    await old.query("UPDATE booking.memberships SET version=5, status='ACTIVE' WHERE user_id=$1",[customer]);
+    const before = await snapshot();
+    assert.equal(before.members[0].version,5);
+    assert.match(before.members[0].membership_code,/^CS-[0-9A-F]{32}$/);
+    assert.equal(before.payments[0].status,'SUCCEEDED');
+    const upgraded = (await migrate('booking-service',upgradeEnv)).trim().split(/\r?\n/).map(JSON.parse);
+    assert.deepEqual(upgraded.map(({version}) => version),['011_loyalty_points.sql']);
+    assert.deepEqual(await ledger(old,'booking'),entries);
+    for (const db of [pool,old]) {
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM booking.loyalty_point_transactions')).rows[0].n,0);
+    }
+    assert.equal((await migrate('booking-service',upgradeEnv)).trim(),'');
+    assert.equal((await migrate('booking-service',cleanEnv)).trim(),'');
+    assert.deepEqual(await snapshot(),before);
   });
 
   const accountHash = await bcrypt.hash(credentials.password, 4);
@@ -427,6 +456,7 @@ try {
     seeds: { seedRoom, seedBooking, seedOrder }, paymentQuery, post, get, config: loadConfig(demo), fixtureCatalog });
   await verifyBilling({ pool, app: real, request, token, customer, staff, other, bookings, fixtureCatalog, seedOrder, post });
   await verifyMembership({ pool, request, token, config:loadConfig(demo), staff });
+  await verifyLoyalty({ pool, app:real, request, token, staff, seedRoom, seedBooking, fixtureCatalog });
 } finally {
   await Promise.all([pool.end(), old.end()]);
 }
