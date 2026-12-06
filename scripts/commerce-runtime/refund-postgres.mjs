@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { setTimeout as delay } from 'node:timers/promises';
 import { BookingRepository } from '../../services/booking-service/src/repositories/booking-repository.js';
 import { LoyaltyRepository } from '../../services/booking-service/src/modules/commerce/loyalty-repository.js';
 import { MembershipRepository } from '../../services/booking-service/src/modules/commerce/membership-repository.js';
@@ -98,6 +99,16 @@ export async function verifyRefunds({ pool, app, request, token, staff, other, s
       await tx.query('BEGIN');
       await tx.query('SELECT id FROM booking.bookings WHERE id=$1 FOR UPDATE',[order.booking]);
       blocked = refund(order.payment,randomUUID()).then((response)=>response);
+      let waitingForBooking = false;
+      for (let attempt = 0; attempt < 40 && !waitingForBooking; attempt += 1) {
+        const { rows: [activity] } = await pool.query(`SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock'
+            AND query LIKE 'SELECT * FROM booking.bookings WHERE id = $1 FOR UPDATE%'
+        ) AS waiting`);
+        waitingForBooking = activity.waiting;
+        if (!waitingForBooking) await delay(25);
+      }
+      assert.equal(waitingForBooking,true,'refund must wait for the order transaction to release Booking');
       await tx.query(`INSERT INTO booking.service_orders
         (booking_id,service_id,user_id,service_name,quantity,unit_price,currency,idempotency_key)
         VALUES ($1,$2,$3,'Synthetic paid booking service',1,120000,'VND',$4)`,
@@ -110,7 +121,7 @@ export async function verifyRefunds({ pool, app, request, token, staff, other, s
     const { rows: [orderRow] } = await pool.query('SELECT id FROM booking.service_orders WHERE booking_id=$1',[order.booking]);
     await authorized(request(app).post(`/api/v1/services/orders/manage/${orderRow.id}/transitions`)
       .set('Idempotency-Key',randomUUID()).send({ status:'CANCELLED', expected_version:0, reason:'Synthetic test cancellation' }),
-    staff,'MANAGER').expect(200);
+    staff,'MANAGER').expect(201);
     const conflict = await Promise.all([
       refund(order.payment,randomUUID()), authorized(request(app).post(`/api/v1/bookings/${order.booking}/cancel`).send({reason:'Race'}),user,'USER'),
     ]);
