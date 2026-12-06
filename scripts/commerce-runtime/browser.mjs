@@ -84,7 +84,7 @@ try {
     await Promise.all([primary, 'http://127.0.0.1:3001/ready', backend + '/ready', 'http://127.0.0.1:3003/ready'].map(ready));
     browser = await chromium.launch();
   } catch {
-    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-16','H02/TC-18','H02/TC-32','H12/TC-20','003/TC-19','004/TC-16','005/TC-12'],
+    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-16','H02/TC-18','H02/TC-32','H12/TC-19','H12/TC-20','003/TC-19','004/TC-16','005/TC-12'],
       'BLOCKED_ENVIRONMENT', 'real services or Chromium startup unavailable');
     throw new Error('Browser environment did not start');
   }
@@ -233,7 +233,7 @@ try {
   await guest.getByRole('heading', { name: 'Dịch vụ kiểm thử B', exact: true }).waitFor();
   assert.equal(await pageWidth(guest), true);
   console.log('Public catalog real-mode smoke: both PostgreSQL fixture rows visible');
-  await runCase(['H12/TC-19'], 'public PostgreSQL catalog fields and live reload checked against the original H12 no-CTA criterion', async () => {
+  await runCase(['H12/TC-19'], 'H12-CR-01 guest catalog, live reload, scoped CTA and zero writes', async () => {
     const image = 'https://catalog-image.example.test/fixture.png';
     const pixels = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
     await guest.route(image,(route) => route.fulfill({contentType:'image/png',body:pixels}));
@@ -242,6 +242,12 @@ try {
     try {
       await sql.query('UPDATE booking.hotel_services SET image_url=$1 WHERE id=$2',[image,fixtureCatalog]);
       const fetched = guest.waitForResponse((res) => res.url() === backend + '/api/v1/services' && res.status() === 200);
+      const snapshot = () => sql.query(`SELECT
+        (SELECT count(*)::int FROM booking.payments) AS payments,
+        (SELECT count(*)::int FROM booking.service_orders) AS orders,
+        (SELECT jsonb_agg(to_jsonb(s) ORDER BY id) FROM booking.hotel_services s) AS catalog
+      `).then(({rows}) => rows[0]);
+      const baseline = await snapshot();
       await guest.reload();
       const reply = await fetched;
       assert.ok(!(await reply.request().allHeaders()).authorization);
@@ -252,13 +258,22 @@ try {
       await first.getByText('Mục tổng hợp dùng để kiểm tra dịch vụ có giá.',{exact:true}).waitFor();
       await first.scrollIntoViewIfNeeded();
       await guest.waitForFunction((url) => [...document.images].some((img) => img.src === url && img.naturalWidth > 0),image);
+      assert.deepEqual(await snapshot(),baseline);
       await sql.query("UPDATE booking.hotel_services SET description='Synthetic reload revision' WHERE id=$1",[fixtureCatalog]);
+      const updated = await snapshot();
       await guest.reload();
       await first.getByText('Synthetic reload revision',{exact:true}).waitFor();
       await guest.screenshot({path:join(evidence,'public-catalog-reload.png')});
-      const actionCount = await first.getByRole('link',{name:'Đặt dịch vụ'}).count();
-      if (actionCount) console.log('H12/TC-19 original no-CTA criterion: Milestone 003 ordering link is visible for an available service');
-      assert.equal(actionCount,0);
+      const action = first.getByRole('link',{name:'Đặt dịch vụ',exact:true});
+      assert.equal(await action.count(),1);
+      assert.equal(await action.getAttribute('href'),`/services/${fixtureCatalog}/order`);
+      assert.equal(await second.getByRole('link',{name:'Đặt dịch vụ',exact:true}).count(),0);
+      assert.equal(await guest.locator('.service-catalog').getByRole('link',{name:/thanh toán/i}).count(),0);
+      assert.equal(await guest.locator('.service-catalog').getByRole('button',{name:/thanh toán/i}).count(),0);
+      assert.deepEqual(await snapshot(),updated);
+      await action.click();
+      await guest.waitForURL((url) => url.pathname === '/login');
+      assert.deepEqual(await snapshot(),updated);
     } finally {
       await sql.query("UPDATE booking.hotel_services SET image_url=NULL,description='Mục tổng hợp dùng để kiểm tra dịch vụ có giá.' WHERE id=$1",[fixtureCatalog]);
       await guest.unroute(image);
@@ -341,7 +356,7 @@ try {
     }
     await booking.selectOption(id);
   }
-  await runCase(['003/TC-19'], 'customer creates, reconciles one lost POST and reloads own receipt on two viewports', async () => {
+  await runCase(['003/TC-19'], 'customer follows AVAILABLE CTA, creates, reconciles and reloads own receipt on two viewports', async () => {
     await user.setViewportSize({ width: 360, height: 850 });
     let hits = 0;
     await user.route('**/api/v1/services/orders', async (route) => {
@@ -351,7 +366,9 @@ try {
       if (hits === 1 && result.status() === 201) return route.fulfill({ response: result, status: 503, json: { error: { code: 'TEST_RESPONSE_LOST' } } });
       return route.fulfill({ response: result });
     });
-    await user.goto(primary + `/services/${fixtureCatalog}/order`);
+    await user.goto(primary + '/services');
+    await user.locator('a[href="/services/' + fixtureCatalog + '/order"]').click();
+    await user.waitForURL((url) => url.pathname === `/services/${fixtureCatalog}/order`);
     await chooseBooking(bookings.browserOrder);
     await user.getByRole('button',{name:'Tiếp tục xác nhận'}).click();
     await user.getByRole('button',{name:'Xác nhận đặt',exact:true}).click();

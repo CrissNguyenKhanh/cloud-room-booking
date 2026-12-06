@@ -22,7 +22,7 @@ Ngoài phạm vi H12 gồm đặt dịch vụ, quản lý đơn dịch vụ, tha
 | --- | --- | --- |
 | FR-001 | Khách có thể mở danh mục read-only từ điều hướng CloudStay hoặc URL trực tiếp. Phương án `PROPOSED` dùng trang `/services`, nhãn **Dịch vụ** và quyền đọc public. | AC-01, AC-10 |
 | FR-002 | Danh mục real mode lấy dữ liệu công khai từ Booking Service và hiển thị `name`, hình hoặc fallback, `description`, giá, `currency`, `availability_status` của từng bản ghi. Dữ liệu seed/fixture cho đường tích hợp phải đi qua backend. | AC-02, AC-12, AC-13 |
-| FR-003 | Dùng số tiền backend và mã tiền tệ kèm theo. Dự thảo Phase 1 dùng giá nguyên không âm, `VND`, trong đó `0` là giá hợp lệ. `AVAILABLE` và `UNAVAILABLE` đều xuất hiện với nhãn chữ tương ứng, không có hành động đặt hoặc thanh toán. | AC-03, AC-04, AC-13 |
+| FR-003 | Dùng số tiền backend và mã tiền tệ kèm theo. Dự thảo Phase 1 dùng giá nguyên không âm, `VND`, trong đó `0` là giá hợp lệ. `AVAILABLE` và `UNAVAILABLE` đều xuất hiện với nhãn chữ tương ứng, H12 standalone không có CTA đặt. Khi tích hợp 003, chỉ mục AVAILABLE có liên kết mở luồng đặt dịch vụ. Danh mục không có CTA thanh toán. | AC-03, AC-04, AC-13 |
 | FR-004 | UI phân biệt đang tải, có dữ liệu, rỗng và lỗi. Khách có thể chủ động thử lại khi lỗi. Mock/offline không có nguồn catalog thật thì hiển thị trạng thái không tải được và không tự gọi Render hoặc tạo danh mục giả. | AC-05, AC-06, AC-07, AC-13 |
 | FR-005 | Hiển thị ảnh được nhóm duyệt. Khi URL thiếu hoặc ảnh lỗi, giữ khung ảnh với placeholder chung và giữ nguyên các trường khác của dịch vụ. | AC-02, AC-08, AC-11 |
 | FR-006 | Giữ layout, typography, spacing và controls của CloudStay. Danh sách đáp ứng mobile/desktop, đọc được bằng bàn phím và không dùng màu làm tín hiệu duy nhất của trạng thái. | AC-04, AC-09 |
@@ -36,7 +36,7 @@ Ngoài phạm vi H12 gồm đặt dịch vụ, quản lý đơn dịch vụ, tha
 | AC-01 | Ở browser chưa đăng nhập, mở mục **Dịch vụ** từ điều hướng hoặc nhập trực tiếp `/services`. | Trang catalogue tải mà không chuyển sang login. Mục điều hướng dùng được trên desktop/mobile. |
 | AC-02 | Đích PostgreSQL test có ít nhất hai fixture đã duyệt. Mở browser real mode và đối chiếu response HTTP. | Mỗi thẻ dùng đúng tên, ảnh/fallback, mô tả, giá, currency và trạng thái từ BE. Kết quả thuộc đúng fixture chứ không lấy từ nguồn dữ liệu FE. |
 | AC-03 | Backend trả một dịch vụ giá 0 VND và một dịch vụ giá dương VND. | Giá hiển thị đúng số và đơn vị VND ở cả hai. Giá 0 không bị xem là thiếu hoặc dùng giá mặc định. |
-| AC-04 | Danh mục có `AVAILABLE` và `UNAVAILABLE`. | Cả hai mục được liệt kê. Có nhãn chữ phân biệt “Đang khả dụng” và “Tạm không khả dụng”, kể cả khi bỏ màu. Trang không có nút đặt hay trả tiền. |
+| AC-04 | Danh mục có `AVAILABLE` và `UNAVAILABLE`. | Cả hai mục được liệt kê. Có nhãn chữ phân biệt “Đang khả dụng” và “Tạm không khả dụng”, kể cả khi bỏ màu. H12 standalone không có nút đặt. Bản tích hợp 003 có liên kết Đặt dịch vụ đúng mục AVAILABLE, mục UNAVAILABLE không có. Mở danh mục không tạo đơn hoặc payment. Cả hai phạm vi đều không có CTA thanh toán. |
 | AC-05 | Giữ GET đang chờ rồi trả danh sách thành công. | UI hiển thị loading trong lúc chờ và danh sách sau phản hồi. Empty/error không xuất hiện trước kết quả. |
 | AC-06 | API trả `200 { "data": [] }` cho DB test không có catalog. | UI báo danh mục chưa có dịch vụ, không hiện thẻ minh họa như dữ liệu thật. |
 | AC-07 | GET gặp network error, timeout hoặc lỗi HTTP. Sau đó khôi phục server và bấm **Thử lại**. Kiểm thêm phản hồi đến muộn sau khi khách rời/mở lại trang. | UI hiện error state có nút thử lại. Bấm thử lại phát GET mới và chuyển sang kết quả hợp lệ. Phản hồi cũ không ghi đè lần tải mới. Lỗi BE giữ error envelope và request ID. |
@@ -46,6 +46,10 @@ Ngoài phạm vi H12 gồm đặt dịch vụ, quản lý đơn dịch vụ, tha
 | AC-11 | Dữ liệu mô tả chứa ký tự đánh dấu. Payload bất thường có URL ảnh không được phép. | Mô tả hiện dạng chữ. URL ảnh bị từ chối ở lớp kiểm tra và dùng fallback phía UI. Không có thông tin nội bộ hoặc secret trong response. |
 | AC-12 | Tải danh mục hai lần với cùng fixture. Sau đó owner cập nhật duy nhất một fixture được phép trên DB test và khách reload. | ID và thứ tự giữ nguyên khi dữ liệu không đổi. Reload đọc giá/trạng thái mới qua list endpoint. Network không có GET catalog theo từng thẻ. |
 | AC-13 | Adapter nhận JSON sai envelope hoặc thiếu trường bắt buộc, có giá/currency/status sai. Thử riêng khi bật mock/offline. | Dữ liệu sai hiển thị error thay vì giả thành empty, giá 0 hoặc trạng thái khả dụng. Mock/offline không sinh danh mục thay thế và không gọi Render ngầm. |
+
+## Phạm vi tích hợp đã đối chiếu
+
+Hiền duyệt phạm vi phát triển nội bộ của bản tích hợp 001–005. Xem [change record H12/003](changes/catalog-ordering-integration.md).
 
 ## Data requirements
 

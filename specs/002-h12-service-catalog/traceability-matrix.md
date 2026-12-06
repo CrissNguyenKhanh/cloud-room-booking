@@ -1,6 +1,6 @@
 # Traceability FR–AC–Task–Test — H12
 
-**Trạng thái** Đã triển khai cục bộ · **Coverage thiết kế** 8/8 FR có task triển khai, 13/13 AC có test dự kiến · **Runtime** `BLOCKED_ENVIRONMENT`
+**Trạng thái** Đã triển khai cục bộ · **Coverage thiết kế** 8/8 FR có task triển khai, 13/13 AC có test dự kiến · **Runtime** theo [backlog tích lũy](../005-service-administration/runtime-backlog.md)
 
 ID từ [spec](spec.md), [tasks](tasks.md) và [test matrix](test-matrix.md). Task ở bảng FR là task triển khai behavior hoặc schema. Bảng thứ ba liệt kê mọi task và test nó tạo, sử dụng hoặc lưu evidence.
 
@@ -24,13 +24,13 @@ ID từ [spec](spec.md), [tasks](tasks.md) và [test matrix](test-matrix.md). Ta
 | AC-01 | TC-01, TC-19, TC-21 |
 | AC-02 | TC-02, TC-15, TC-16, TC-17, TC-18, TC-19, TC-22 |
 | AC-03 | TC-03, TC-13, TC-15, TC-18, TC-19 |
-| AC-04 | TC-04, TC-15, TC-18, TC-19 |
+| AC-04 | TC-04 kiểm standalone, TC-15/18 kiểm dữ liệu, TC-19 kiểm tích hợp, 003/TC-19 kiểm chuyển sang luồng đặt |
 | AC-05 | TC-05, TC-20 |
 | AC-06 | TC-06, TC-13, TC-14, TC-16 |
 | AC-07 | TC-07, TC-12, TC-20, TC-21 |
 | AC-08 | TC-08, TC-18, TC-20 |
 | AC-09 | TC-09, TC-20 |
-| AC-10 | TC-01, TC-02, TC-10, TC-16, TC-19, TC-21 |
+| AC-10 | TC-01, TC-02, TC-10, TC-16, TC-19, TC-21. TC-10 và TC-19 đối chiếu DB để xác nhận bề mặt public chỉ đọc |
 | AC-11 | TC-08, TC-11, TC-15, TC-20 |
 | AC-12 | TC-02, TC-12, TC-17, TC-18, TC-19, TC-22 |
 | AC-13 | TC-03, TC-13, TC-14, TC-15 |

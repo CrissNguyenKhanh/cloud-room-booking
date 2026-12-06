@@ -341,6 +341,9 @@ try {
     assert.deepEqual(await paymentQuery(pool, bookings.zero), []);
   });
   await runCase(['H12/TC-10'], 'catalog read-only public namespace retains rows', async () => {
+    const catalogState = () => pool.query(`SELECT id,xmin::text AS row_version,to_jsonb(s) AS row
+      FROM booking.hotel_services s ORDER BY id`).then(({rows}) => rows);
+    const original = await catalogState();
     const before = await request(real).get('/api/v1/services').expect(200);
     assert.ok(before.body.data.length >= 2);
     for (const method of ['post','put','patch','delete']) {
@@ -349,6 +352,25 @@ try {
     }
     const after = await request(real).get('/api/v1/services').expect(200);
     assert.deepEqual(after.body, before.body);
+    assert.deepEqual(await catalogState(),original);
+    for (const item of after.body.data) assert.deepEqual(Object.keys(item).sort(),
+      ['availability_status','currency','description','id','image_url','name','price_amount']);
+  });
+  await step('H12-CR-01 ordering authorization and eligibility against PostgreSQL', async () => {
+    const counts = () => pool.query(`SELECT
+      (SELECT count(*)::int FROM booking.service_orders) AS orders,
+      (SELECT count(*)::int FROM booking.payments) AS payments`).then(({rows}) => rows[0]);
+    const before = await counts();
+    const createOrder = (booking, auth) => {
+      const operation = request(real).post('/api/v1/services/orders').set('Idempotency-Key','ci-catalog-scope-guard');
+      if (auth) operation.set('Authorization','Bearer ' + auth);
+      return operation.send({booking_id:booking,service_id:fixtureCatalog,quantity:1});
+    };
+    await createOrder(bookings.browserOrder).expect(401);
+    await createOrder(bookings.browserOrder,token(staff,'RECEPTIONIST')).expect(403);
+    assert.equal((await createOrder(bookings.browserOrder,token(other)).expect(404)).body.error.code,'BOOKING_NOT_FOUND');
+    assert.equal((await createOrder(bookings.cancelled,token(customer)).expect(409)).body.error.code,'BOOKING_NOT_ELIGIBLE');
+    assert.deepEqual(await counts(),before);
   });
   await supplemental({ pool, clean, demo, app: real, request, token, customer, staff, other, roomId, bookings,
     seeds: { seedRoom, seedBooking, seedOrder }, paymentQuery, post, get, config: loadConfig(demo), fixtureCatalog });
