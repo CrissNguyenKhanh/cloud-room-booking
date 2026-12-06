@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, copyFile, mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { configFor, evidence, names, Pool, requireDisposableRunner, requireService, root, runCase, temp } from './support.mjs';
@@ -13,6 +13,7 @@ import { ServiceOrderService } from '../../services/booking-service/src/modules/
 import { ServiceOrderManagementRepository } from '../../services/booking-service/src/modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from '../../services/booking-service/src/modules/commerce/service-order-management-service.js';
 import { seedCatalogFixtures, assertCatalogFixtureConfig } from '../../services/booking-service/scripts/seed-service-catalog-fixtures.js';
+import { verifyMembership } from './membership-postgres.mjs';
 import { verifyBilling } from './billing-postgres.mjs';
 import { supplemental } from './supplemental.mjs';
 
@@ -84,6 +85,21 @@ async function ledger(client, schema) {
 
 async function migrate(service, env) {
   return nodeFile(`services/${service}/scripts/migrate.js`, env);
+}
+
+async function migrateBookingThrough009() {
+  const staged = await mkdtemp(join(temp, 'commerce-booking-009-'));
+  await mkdir(join(staged, 'scripts'));
+  await mkdir(join(staged, 'src'));
+  await mkdir(join(staged, 'db/migrations'), { recursive:true });
+  await copyFile(join(bookingRoot, 'package.json'), join(staged, 'package.json'));
+  await copyFile(join(bookingRoot, 'scripts/migrate.js'), join(staged, 'scripts/migrate.js'));
+  await cp(join(bookingRoot, 'src/config'), join(staged, 'src/config'), { recursive:true });
+  await symlink(join(bookingRoot, 'node_modules'), join(staged, 'node_modules'), 'dir');
+  for (const file of (await migrations('booking-service')).slice(0,9)) {
+    await copyFile(join(bookingRoot, 'db/migrations', file), join(staged, 'db/migrations', file));
+  }
+  return nodeFile(join(staged, 'scripts/migrate.js'), upgradeEnv);
 }
 
 async function migratePrefix(client, through) {
@@ -257,14 +273,46 @@ try {
   await runCase(['005/TC-09'], 'upgrade 008 to 009 through production runner, rerun and verify snapshots', async () => {
     assert.match((await ledger(pool, 'booking'))[8], /^009_/);
     assert.equal((await ledger(old, 'booking')).length, 8);
-    assert.match(await migrate('booking-service', upgradeEnv), /009_service_catalog_administration\.sql/);
-    assert.equal((await migrate('booking-service', upgradeEnv)).trim(), '');
+    assert.match(await migrateBookingThrough009(), /009_service_catalog_administration\.sql/);
+    assert.equal((await migrateBookingThrough009()).trim(), '');
     const { rows: [service] } = await old.query(
       'SELECT version::int AS version, updated_at, updated_by FROM booking.hotel_services WHERE id=$1', [priorService]);
     assert.deepEqual(service, { version: 0, updated_at: null, updated_by: null });
     assert.deepEqual((await old.query('SELECT id,service_name,quantity,unit_price,total_amount FROM booking.service_orders WHERE id=$1', [oldOrder])).rows[0], baselineOrder);
     assert.deepEqual(await paymentQuery(old, oldBooking), baselinePayment);
-    assert.deepEqual(await ledger(old, 'booking'), await migrations('booking-service'));
+    assert.deepEqual(await ledger(old, 'booking'), (await migrations('booking-service')).slice(0,9));
+  });
+
+  await runCase(['007/TC-06'], '010 clean and 009 upgrade verify ledger, safe rerun, constraints and preserved Commerce data', async () => {
+    const booking = await migrations('booking-service');
+    assert.deepEqual(await ledger(pool, 'booking'), booking);
+    assert.deepEqual(await ledger(old, 'booking'), booking.slice(0,9));
+    assert.equal((await old.query("SELECT to_regclass('booking.memberships') AS relation")).rows[0].relation,null);
+    const upgraded = (await migrate('booking-service', upgradeEnv)).trim().split(/\r?\n/).map(JSON.parse);
+    assert.deepEqual(upgraded.map((item) => item.version),['010_memberships.sql']);
+    assert.deepEqual(await ledger(old, 'booking'),booking);
+    assert.equal((await migrate('booking-service', upgradeEnv)).trim(),'');
+    assert.equal((await migrate('booking-service', cleanEnv)).trim(),'');
+    const { rows: [member] } = await old.query(
+      'INSERT INTO booking.memberships(user_id) VALUES($1) RETURNING id,membership_code,status,version,joined_at,updated_at',[customer]);
+    assert.equal(member.membership_code,'CS-' + member.id.replaceAll('-','').toUpperCase());
+    assert.equal(member.status,'ACTIVE');
+    assert.equal(member.version,0);
+    assert.deepEqual(member.joined_at,member.updated_at);
+    await assert.rejects(old.query('INSERT INTO booking.memberships(user_id) VALUES($1)',[customer]),{code:'23505'});
+    await assert.rejects(old.query("UPDATE booking.memberships SET status='INVALID' WHERE id=$1",[member.id]),{code:'23514'});
+    await assert.rejects(old.query('UPDATE booking.memberships SET version=-1 WHERE id=$1',[member.id]),{code:'23514'});
+    const constraints = await old.query(`SELECT pg_get_constraintdef(oid) AS def
+      FROM pg_constraint WHERE conrelid='booking.memberships'::regclass`);
+    for (const field of ['user_id','membership_code']) {
+      assert.ok(constraints.rows.some(({def}) => def === `UNIQUE (${field})`));
+    }
+    assert.equal(constraints.rows.some(({def}) => def.startsWith('FOREIGN KEY')),false);
+    assert.deepEqual(await paymentQuery(old, oldBooking),baselinePayment);
+    assert.deepEqual((await old.query('SELECT id,service_name,quantity,unit_price,total_amount FROM booking.service_orders WHERE id=$1',
+      [oldOrder])).rows[0],baselineOrder);
+    assert.deepEqual((await old.query('SELECT id,membership_code,status,version,joined_at,updated_at FROM booking.memberships WHERE id=$1',
+      [member.id])).rows[0],member);
   });
 
   const accountHash = await bcrypt.hash(credentials.password, 4);
@@ -378,6 +426,7 @@ try {
   await supplemental({ pool, clean, demo, app: real, request, token, customer, staff, other, roomId, bookings,
     seeds: { seedRoom, seedBooking, seedOrder }, paymentQuery, post, get, config: loadConfig(demo), fixtureCatalog });
   await verifyBilling({ pool, app: real, request, token, customer, staff, other, bookings, fixtureCatalog, seedOrder, post });
+  await verifyMembership({ pool, request, token, config:loadConfig(demo), staff });
 } finally {
   await Promise.all([pool.end(), old.end()]);
 }
