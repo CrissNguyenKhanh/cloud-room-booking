@@ -6,7 +6,7 @@ import { createBookingBillingController } from "../modules/commerce/booking-bill
 import { requireServiceCatalogAdmin } from "../modules/commerce/service-catalog-admin-controller.js";
 
 export function createRoutes({ controller, mediaController, reviewController, serviceCatalogController,
-  serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, pool, config }) {
+  serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, membership, pool, config }) {
   const router = Router();
   const auth = authMiddleware(config);
   const admin = [auth, requireRole("ADMIN")];
@@ -23,6 +23,15 @@ export function createRoutes({ controller, mediaController, reviewController, se
       res.json({ status: "ready", service: config.serviceName });
     }),
   );
+  router.use("/api/v1/membership", (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+  router.get("/api/v1/membership/me", auth, asyncHandler(membership.own));
+  router.post("/api/v1/membership/me/enrollment", auth, asyncHandler(membership.enroll));
+  router.patch("/api/v1/membership/me/status", auth, asyncHandler(membership.updateStatus));
+  router.get("/api/v1/membership/manage", auth, asyncHandler(membership.list));
+  router.get("/api/v1/membership/manage/:id", auth, asyncHandler(membership.detail));
   router.get("/api/v1/rooms", asyncHandler(controller.listRooms));
   router.get("/api/v1/services", asyncHandler(serviceCatalogController.list));
   router.get("/api/v1/services/admin", auth, requireServiceCatalogAdmin, asyncHandler(serviceCatalogAdmin.list));

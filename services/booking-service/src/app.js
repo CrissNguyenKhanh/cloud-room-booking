@@ -27,6 +27,8 @@ import { createServiceOrderController } from './modules/commerce/service-order-c
 import { ServiceOrderManagementRepository } from './modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from './modules/commerce/service-order-management-service.js';
 import { createServiceOrderManagementController } from './modules/commerce/service-order-management-controller.js';
+import { MembershipRepository } from './modules/commerce/membership-repository.js';
+import { createMembershipController } from './modules/commerce/membership-controller.js';
 import { requestContext } from './middleware/request-context.js';
 import { errorHandler, notFound } from './middleware/error-handler.js';
 
@@ -37,7 +39,8 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   serviceCatalogRepository = new ServiceCatalogRepository(pool),
   serviceOrderRepository = new ServiceOrderRepository(pool),
   serviceOrderManagementRepository = new ServiceOrderManagementRepository(pool),
-  serviceCatalogAdminRepository = new ServiceCatalogAdminRepository(pool) }) {
+  serviceCatalogAdminRepository = new ServiceCatalogAdminRepository(pool),
+  membershipRepository = new MembershipRepository(pool) }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
@@ -63,8 +66,9 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   const serviceOrderManagement = createServiceOrderManagementController(
     new ServiceOrderManagementService(serviceOrderManagementRepository, repository)
   );
+  const membership = createMembershipController(membershipRepository, identityClient);
   app.use(createRoutes({ controller, mediaController, reviewController: activeReviewController,
-    serviceCatalogController, serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, pool, config }));
+    serviceCatalogController, serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, membership, pool, config }));
   app.use(notFound);
   app.use(errorHandler(config));
   return app;
