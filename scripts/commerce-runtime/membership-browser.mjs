@@ -72,15 +72,23 @@ export async function verifyMembershipBrowser({ user, manager, sql, primary, bac
     await manager.setViewportSize({width:1280,height:850});
     await emitError(manager,endpoint,() => manager.goto(staff));
     const filter = async (q, status) => {
-      await manager.getByLabel('Mã thành viên',{exact:true}).fill(q);
-      await manager.getByLabel('Trạng thái',{exact:true}).selectOption(status);
-      await manager.getByRole('button',{name:'Áp dụng',exact:true}).click();
+      const controls = manager.locator('form.service-management__filters');
+      await controls.getByLabel('Mã thành viên',{exact:true}).fill(q);
+      await controls.getByRole('combobox').selectOption(status);
+      const filtered = manager.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.origin === backend && url.pathname === '/api/v1/membership/manage'
+          && url.searchParams.get('q') === q && url.searchParams.get('status') === status && response.status() === 200;
+      });
+      await controls.getByRole('button',{name:'Áp dụng',exact:true}).click();
+      return (await filtered).json();
     };
-    await filter('CS-NOT-FOUND','ACTIVE');
+    assert.deepEqual((await filter('CS-NOT-FOUND','ACTIVE')).data,[]);
     await manager.getByRole('heading',{name:'Chưa có thành viên phù hợp',exact:true}).waitFor();
-    await filter(enrolled.membership_code.toLowerCase(),'INACTIVE');
+    assert.deepEqual((await filter(enrolled.membership_code.toLowerCase(),'INACTIVE')).data,[]);
     await manager.getByRole('heading',{name:'Chưa có thành viên phù hợp',exact:true}).waitFor();
-    await filter(enrolled.membership_code.toLowerCase(),'ACTIVE');
+    assert.deepEqual((await filter(enrolled.membership_code.toLowerCase(),'ACTIVE')).data.map((item) => item.membership_code),
+      [enrolled.membership_code]);
     const row = manager.getByRole('row').filter({hasText:enrolled.membership_code});
     await row.getByText('Đang tham gia',{exact:true}).waitFor();
     assert.equal(await pageWidth(manager),true);
