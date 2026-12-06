@@ -14,6 +14,7 @@ const listQuery = z.strictObject({
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
 const loyaltyQuery = z.strictObject({
+  include_tier: z.literal('true').optional(),
   page: z.coerce.number().int().min(1).max(2_147_483_647).default(1),
   limit: z.coerce.number().int().min(1).max(50).default(20),
 });
