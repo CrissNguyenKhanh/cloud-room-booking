@@ -82,3 +82,37 @@ test('repository claims an unassigned task and commits its room status in one tr
   assert.equal(roomStatus.values[1], 'CLEANING');
 });
 
+test('cancelling the last in-progress task marks the room DIRTY in the same transaction', async () => {
+  const statements = [];
+  const client = { query: async (sql, values = []) => {
+    statements.push({ sql, values });
+    if (sql.includes('SELECT id, room_id, assigned_to, status')) return { rows: [{ id: taskId, room_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', assigned_to: userId, status: 'IN_PROGRESS' }] };
+    if (sql.includes('UPDATE booking.housekeeping_tasks')) return { rows: [{ id: taskId, status: 'CANCELLED' }] };
+    if (sql.includes('SELECT EXISTS')) return { rows: [{ has_active_task: false }] };
+    return { rows: [] };
+  }, release() {} };
+  const repository = new OperationsRepository({ connect: async () => client });
+  const result = await repository.updateHousekeepingTaskStatus(taskId, 'CANCELLED', { id: userId, role: 'HOUSEKEEPING' });
+  assert.equal(result.outcome, 'OK');
+  const roomStatus = statements.find(({ sql }) => sql.includes('INSERT INTO booking.room_operation_statuses'));
+  assert.match(roomStatus.sql, /'DIRTY'/); assert.equal(roomStatus.values[1], userId);
+  assert.equal(statements[0].sql, 'BEGIN'); assert.equal(statements.at(-1).sql, 'COMMIT');
+});
+
+test('cancelling an in-progress task keeps the room CLEANING while another task remains active', async () => {
+  const statements = [];
+  const client = { query: async (sql, values = []) => {
+    statements.push({ sql, values });
+    if (sql.includes('SELECT id, room_id, assigned_to, status')) return { rows: [{ id: taskId, room_id: 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', assigned_to: userId, status: 'IN_PROGRESS' }] };
+    if (sql.includes('UPDATE booking.housekeeping_tasks')) return { rows: [{ id: taskId, status: 'CANCELLED' }] };
+    if (sql.includes('SELECT EXISTS')) return { rows: [{ has_active_task: true }] };
+    return { rows: [] };
+  }, release() {} };
+  const repository = new OperationsRepository({ connect: async () => client });
+  const result = await repository.updateHousekeepingTaskStatus(taskId, 'CANCELLED', { id: userId, role: 'HOUSEKEEPING' });
+  assert.equal(result.outcome, 'OK');
+  assert.ok(statements.some(({ sql }) => sql.includes('SELECT EXISTS') && sql.includes("status = 'IN_PROGRESS'")));
+  assert.equal(statements.some(({ sql }) => sql.includes('INSERT INTO booking.room_operation_statuses')), false);
+  assert.equal(statements[0].sql, 'BEGIN'); assert.equal(statements.at(-1).sql, 'COMMIT');
+});
+

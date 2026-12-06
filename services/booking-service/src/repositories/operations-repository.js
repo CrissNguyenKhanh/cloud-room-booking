@@ -62,6 +62,16 @@ export class OperationsRepository {
           VALUES ($1, $2, $3, now()) ON CONFLICT (room_id) DO UPDATE
           SET housekeeping_status = EXCLUDED.housekeeping_status, updated_by = EXCLUDED.updated_by, updated_at = now()`,
         [task.room_id, housekeepingStatus, user.id]);
+      } else if (nextStatus === 'CANCELLED' && task.status === 'IN_PROGRESS') {
+        const { rows: activeTasks } = await db.query(`SELECT EXISTS (
+          SELECT 1 FROM booking.housekeeping_tasks WHERE room_id = $1 AND status = 'IN_PROGRESS'
+        ) AS has_active_task`, [task.room_id]);
+        if (!activeTasks[0].has_active_task) {
+          await db.query(`INSERT INTO booking.room_operation_statuses (room_id, housekeeping_status, updated_by, updated_at)
+            VALUES ($1, 'DIRTY', $2, now()) ON CONFLICT (room_id) DO UPDATE
+            SET housekeeping_status = 'DIRTY', updated_by = EXCLUDED.updated_by, updated_at = now()`,
+          [task.room_id, user.id]);
+        }
       }
       return { outcome: 'OK', task: updated[0] };
     });
