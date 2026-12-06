@@ -21,6 +21,9 @@ import { createServiceCatalogController } from './modules/commerce/service-catal
 import { ServiceOrderRepository } from './modules/commerce/service-order-repository.js';
 import { ServiceOrderService } from './modules/commerce/service-order-service.js';
 import { createServiceOrderController } from './modules/commerce/service-order-controller.js';
+import { ServiceOrderManagementRepository } from './modules/commerce/service-order-management-repository.js';
+import { ServiceOrderManagementService } from './modules/commerce/service-order-management-service.js';
+import { createServiceOrderManagementController } from './modules/commerce/service-order-management-controller.js';
 import { requestContext } from './middleware/request-context.js';
 import { errorHandler, notFound } from './middleware/error-handler.js';
 
@@ -29,7 +32,8 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   identityClient = createIdentityClient(config), notificationClient = createNotificationClient(config), dispatcher,
   paymentProvider = new MockPaymentProvider(config.paymentDemo), mediaStorage = createMediaStorage(config),
   serviceCatalogRepository = new ServiceCatalogRepository(pool),
-  serviceOrderRepository = new ServiceOrderRepository(pool) }) {
+  serviceOrderRepository = new ServiceOrderRepository(pool),
+  serviceOrderManagementRepository = new ServiceOrderManagementRepository(pool) }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
@@ -49,8 +53,11 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
     new ServiceCatalogService(serviceCatalogRepository, config.catalogImageHosts)
   );
   const serviceOrderController = createServiceOrderController(new ServiceOrderService(serviceOrderRepository, repository));
+  const serviceOrderManagement = createServiceOrderManagementController(
+    new ServiceOrderManagementService(serviceOrderManagementRepository, repository)
+  );
   app.use(createRoutes({ controller, mediaController, reviewController: activeReviewController,
-    serviceCatalogController, serviceOrderController, pool, config }));
+    serviceCatalogController, serviceOrderController, serviceOrderManagement, pool, config }));
   app.use(notFound);
   app.use(errorHandler(config));
   return app;

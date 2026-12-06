@@ -7,7 +7,7 @@ function replay(order, intent) {
       order.quantity !== intent.quantity) {
     throw new ApiError(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key đã được dùng cho yêu cầu khác');
   }
-  return { order, replayed: true };
+  return { order: { ...order, status: 'PLACED' }, replayed: true };
 }
 
 function orderError(error) {

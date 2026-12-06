@@ -12,14 +12,20 @@ const createSchema = z.strictObject({
 // This checkout predates Platform's requirePermission helper. Mirror the
 // existing services.order_own grants only at this Commerce boundary.
 const orderingRoles = new Set(['CUSTOMER', 'USER', 'ADMIN']);
-export function requireOwnServiceOrdering(req, _res, next) {
-  const subject = uuid.safeParse(req.user?.id);
-  if (!subject.success) return next(new ApiError(401, 'INVALID_TOKEN', 'JWT không có user ID hợp lệ'));
-  const role = typeof req.user.role === 'string' ? req.user.role.trim().toUpperCase() : null;
-  if (!orderingRoles.has(role)) return next(new ApiError(403, 'FORBIDDEN', 'Bạn không có quyền đặt dịch vụ'));
-  req.serviceOrderUserId = subject.data;
-  return next();
+const managementRoles = new Set(['RECEPTIONIST', 'MANAGER', 'ADMIN']);
+function requireCommerceRole(roles) {
+  return (req, _res, next) => {
+    const subject = uuid.safeParse(req.user?.id);
+    if (!subject.success) return next(new ApiError(401, 'INVALID_TOKEN', 'JWT không có user ID hợp lệ'));
+    const role = typeof req.user.role === 'string' ? req.user.role.trim().toUpperCase() : null;
+    if (!roles.has(role)) return next(new ApiError(403, 'FORBIDDEN', 'Bạn không có quyền thao tác với đơn dịch vụ'));
+    req.serviceOrderUserId = subject.data;
+    return next();
+  };
 }
+
+export const requireOwnServiceOrdering = requireCommerceRole(orderingRoles);
+export const requireServiceOrderManagement = requireCommerceRole(managementRoles);
 
 export function createServiceOrderController(service) {
   return {

@@ -1,10 +1,10 @@
 import { Router } from "express";
 import { asyncHandler } from "../utils/errors.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
-import { requireOwnServiceOrdering } from "../modules/commerce/service-order-controller.js";
+import { requireOwnServiceOrdering, requireServiceOrderManagement } from "../modules/commerce/service-order-controller.js";
 
 export function createRoutes({ controller, mediaController, reviewController, serviceCatalogController,
-  serviceOrderController, pool, config }) {
+  serviceOrderController, serviceOrderManagement, pool, config }) {
   const router = Router();
   const auth = authMiddleware(config);
   const admin = [auth, requireRole("ADMIN")];
@@ -21,6 +21,11 @@ export function createRoutes({ controller, mediaController, reviewController, se
   router.get("/api/v1/rooms", asyncHandler(controller.listRooms));
   router.get("/api/v1/services", asyncHandler(serviceCatalogController.list));
   router.post("/api/v1/services/orders", auth, requireOwnServiceOrdering, asyncHandler(serviceOrderController.create));
+  router.get("/api/v1/services/orders", auth, requireOwnServiceOrdering, asyncHandler(serviceOrderManagement.ownList));
+  router.get("/api/v1/services/orders/manage", auth, requireServiceOrderManagement, asyncHandler(serviceOrderManagement.staffList));
+  router.get("/api/v1/services/orders/manage/:id", auth, requireServiceOrderManagement, asyncHandler(serviceOrderManagement.detail));
+  router.post("/api/v1/services/orders/manage/:id/transitions", auth, requireServiceOrderManagement,
+    asyncHandler(serviceOrderManagement.transition));
   router.get("/api/v1/services/orders/:id", auth, requireOwnServiceOrdering, asyncHandler(serviceOrderController.getOwn));
   router.get("/api/v1/rooms/search", asyncHandler(controller.searchRooms));
   router.get(
