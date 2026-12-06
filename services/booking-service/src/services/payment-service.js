@@ -2,11 +2,14 @@ import { ApiError } from '../utils/errors.js';
 
 const PROVIDER = 'MOCK';
 const CURRENCY = 'VND';
+const EXPIRED_REASON = 'Mock payment exceeded its recovery deadline';
+const PROVIDER_TIMEOUT = { success: false, failureReason: 'Mock payment provider timed out' };
 
 export class PaymentService {
-  constructor(repository, provider) {
+  constructor(repository, provider, { providerTimeoutMs = 2000 } = {}) {
     this.repository = repository;
     this.provider = provider;
+    this.providerTimeoutMs = providerTimeoutMs;
   }
 
   async create(userId, bookingId, idempotencyKey, providerName = PROVIDER) {
@@ -24,20 +27,17 @@ export class PaymentService {
 
     if (!prepared.created) return prepared;
 
-    let outcome;
-    try {
-      outcome = await this.provider.charge({
-        paymentId: prepared.payment.id,
-        bookingCode: prepared.bookingCode,
-        amount: prepared.payment.amount,
-        currency: prepared.payment.currency
-      });
-    } catch (error) {
-      outcome = { success: false, failureReason: error?.message || 'Mock payment provider failed' };
-    }
+    const outcome = await this.charge({
+      paymentId: prepared.payment.id,
+      bookingId: prepared.payment.booking_id,
+      bookingCode: prepared.bookingCode,
+      amount: prepared.payment.amount,
+      currency: prepared.payment.currency,
+      scenario: prepared.scenario
+    });
 
     const payment = await this.finalize(
-      bookingId,
+      prepared.payment.booking_id,
       prepared.payment.id,
       outcome
     );
@@ -45,14 +45,36 @@ export class PaymentService {
     return { payment, created: true, replayed: false };
   }
 
+  async charge(input) {
+    const started = performance.now();
+    let timer;
+    const timeout = new Promise((resolve) => {
+      timer = setTimeout(() => resolve(PROVIDER_TIMEOUT), this.providerTimeoutMs);
+    });
+    try {
+      const outcome = await Promise.race([this.provider.charge(input), timeout]);
+      return performance.now() - started >= this.providerTimeoutMs ? PROVIDER_TIMEOUT : outcome;
+    } catch {
+      return performance.now() - started >= this.providerTimeoutMs
+        ? PROVIDER_TIMEOUT : { success: false, failureReason: 'Mock payment provider failed' };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   async prepare(userId, bookingId, idempotencyKey) {
     return this.repository.transaction(async (db) => {
       const booking = await this.getPayableBooking(db, bookingId, userId);
-      const existing = await this.repository.findPaymentByIdempotency(db, userId, idempotencyKey, true);
-      if (existing) return this.resolveExisting(existing, bookingId);
+      const existing = await this.repository.findPaymentByIdempotency(db, userId, idempotencyKey);
+      if (existing) return this.resolveExisting(db, existing, booking.id);
 
       const active = await this.repository.findActivePayment(db, bookingId, true);
       if (active) return { payment: active, created: false, replayed: false };
+
+      let scenario = this.provider.scenarioFor?.(bookingId) ?? 'SUCCESS';
+      if (scenario === 'FAIL_ONCE') {
+        scenario = await this.repository.hasPaymentAttempts(db, bookingId) ? 'SUCCESS' : 'FAILURE';
+      }
 
       const payment = await this.repository.insertPendingPayment(db, {
         bookingId,
@@ -62,15 +84,15 @@ export class PaymentService {
         currency: CURRENCY,
         idempotencyKey
       });
-      return { payment, bookingCode: booking.booking_code, created: true, replayed: false };
+      return { payment, bookingCode: booking.booking_code, created: true, replayed: false, scenario };
     });
   }
 
   async resolveUniqueConflict(userId, bookingId, idempotencyKey, originalError) {
     return this.repository.transaction(async (db) => {
       const booking = await this.getPayableBooking(db, bookingId, userId);
-      const existing = await this.repository.findPaymentByIdempotency(db, userId, idempotencyKey, true);
-      if (existing) return this.resolveExisting(existing, bookingId);
+      const existing = await this.repository.findPaymentByIdempotency(db, userId, idempotencyKey);
+      if (existing) return this.resolveExisting(db, existing, booking.id);
       const active = await this.repository.findActivePayment(db, booking.id, true);
       if (active) return { payment: active, created: false, replayed: false };
       throw originalError;
@@ -88,13 +110,28 @@ export class PaymentService {
   async finalize(bookingId, paymentId, outcome) {
     return this.repository.transaction(async (db) => {
       const booking = await this.repository.findBookingForPayment(db, bookingId);
-      if (outcome?.success && outcome.transactionId && booking?.status !== 'CANCELLED') {
-        return this.repository.markPaymentSucceeded(db, paymentId, outcome.transactionId);
+      const payment = await this.repository.getPayment(db, paymentId, true);
+      if (!payment || payment.booking_id !== bookingId) throw new Error('Payment could not be finalized');
+      if (payment.status !== 'PENDING') return payment;
+      if (booking && booking.status !== 'CANCELLED' && outcome?.success && outcome.transactionId) {
+        const succeeded = await this.repository.markPaymentSucceeded(db, paymentId, outcome.transactionId);
+        return succeeded ?? this.repository.markPaymentFailed(db, paymentId, EXPIRED_REASON);
       }
       const reason = booking?.status === 'CANCELLED'
         ? 'Booking was cancelled before payment completed'
         : String(outcome?.failureReason || 'Mock payment provider failed').slice(0, 500);
       return this.repository.markPaymentFailed(db, paymentId, reason);
+    });
+  }
+
+  async recoverDemoPayment(paymentId, fixtures) {
+    const { pool } = this.repository;
+    const payment = await this.repository.getPayment(pool, paymentId);
+    if (!payment || !fixtures.has(payment.booking_id)) return null;
+    return this.repository.transaction(async (db) => {
+      const booking = await this.repository.findBookingForPayment(db, payment.booking_id);
+      if (!booking) return null;
+      return this.recoverPending(db, payment);
     });
   }
 
@@ -112,10 +149,17 @@ export class PaymentService {
     return booking;
   }
 
-  resolveExisting(payment, bookingId) {
+  async resolveExisting(db, payment, bookingId) {
     if (payment.booking_id !== bookingId) {
       throw new ApiError(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key đã được dùng cho đặt phòng khác');
     }
-    return { payment, created: false, replayed: true };
+    const recovered = payment.status === 'PENDING' ? await this.recoverPending(db, payment) : null;
+    return { payment: recovered ?? payment, created: false, replayed: true };
+  }
+
+  async recoverPending(db, payment) {
+    const current = await this.repository.getPayment(db, payment.id, true);
+    if (current?.status !== 'PENDING' || current.provider !== PROVIDER) return null;
+    return this.repository.expirePendingPayment(db, current.id, EXPIRED_REASON);
   }
 }

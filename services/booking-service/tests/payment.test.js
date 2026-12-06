@@ -5,6 +5,8 @@ import jwt from 'jsonwebtoken';
 import request from 'supertest';
 
 import { createApp } from '../src/app.js';
+import { MockPaymentProvider } from '../src/services/payment-provider.js';
+import { PaymentService } from '../src/services/payment-service.js';
 
 const bookingA = '11111111-1111-4111-8111-111111111111';
 const bookingB = '22222222-2222-4222-8222-222222222222';
@@ -83,6 +85,18 @@ class PaymentRepositoryFake {
       && ['PENDING', 'SUCCEEDED'].includes(candidate.status));
     return payment ? publicPayment(payment) : null;
   }
+  async getPayment(_db, id) {
+    const payment = this.payments.find((candidate) => candidate.id === id);
+    return payment ? publicPayment(payment) : null;
+  }
+  async hasPaymentAttempts(_db, bookingId) {
+    return this.payments.some((payment) => payment.booking_id === bookingId);
+  }
+  async expirePendingPayment(db, id, reason) {
+    const payment = await this.getPayment(db, id);
+    if (payment?.status !== 'PENDING' || Date.now() - Date.parse(payment.created_at) < 30_000) return null;
+    return this.markPaymentFailed(db, id, reason);
+  }
   async insertPendingPayment(_db, data) {
     if (this.payments.some((payment) => payment.user_id === data.userId && payment.idempotency_key === data.idempotencyKey)
       || this.payments.some((payment) => payment.booking_id === data.bookingId && ['PENDING', 'SUCCEEDED'].includes(payment.status))) {
@@ -99,11 +113,12 @@ class PaymentRepositoryFake {
   }
   async markPaymentSucceeded(_db, id, transactionId) {
     const payment = this.payments.find((candidate) => candidate.id === id);
-    if (payment.status === 'PENDING') {
+    if (payment.status === 'PENDING' && Date.now() - Date.parse(payment.created_at) < 30_000) {
       payment.status = 'SUCCEEDED'; payment.provider_transaction_id = transactionId;
       payment.updated_at = new Date().toISOString(); payment.paid_at = payment.updated_at;
+      return publicPayment(payment);
     }
-    return publicPayment(payment);
+    return null;
   }
   async markPaymentFailed(_db, id, reason) {
     const payment = this.payments.find((candidate) => candidate.id === id);
@@ -143,10 +158,10 @@ class PaymentRepositoryFake {
   }
 }
 
-function fixture({ repository = new PaymentRepositoryFake(), paymentProvider } = {}) {
+function fixture({ repository = new PaymentRepositoryFake(), paymentProvider, paymentDemo } = {}) {
   return {
     repository,
-    app: createApp({ pool, config, repository, identityClient, dispatcher, paymentProvider })
+    app: createApp({ pool, config: { ...config, paymentDemo }, repository, identityClient, dispatcher, paymentProvider })
   };
 }
 
@@ -154,6 +169,65 @@ function postPayment(app, id, key, user = userA, body = {}) {
   return request(app).post(`/api/v1/bookings/${id}/payments`)
     .set('Authorization', `Bearer ${token(user)}`).set('Idempotency-Key', key).send(body);
 }
+
+test('configured failure mode is deterministic and FAIL_ONCE survives app recreation', async () => {
+  const paymentDemo = { fixtures: new Map([[bookingA, 'FAIL_ONCE'], [bookingB, 'FAILURE']]) };
+  const { app, repository } = fixture({ paymentDemo });
+  const first = await postPayment(app, bookingA, 'demo-fail-once-1');
+  assert.equal(first.status, 201);
+  assert.equal(first.body.data.status, 'FAILED');
+  const restarted = fixture({ repository, paymentDemo }).app;
+  const replay = await postPayment(restarted, bookingA, 'demo-fail-once-1');
+  assert.equal(replay.headers['idempotency-replayed'], 'true');
+  assert.equal(replay.body.data.id, first.body.data.id);
+  assert.equal((await postPayment(restarted, bookingB, 'other-booking-demo-1')).body.data.status, 'FAILED');
+  assert.equal((await postPayment(restarted, bookingB, 'other-booking-demo-2')).body.data.status, 'FAILED');
+  const retry = await postPayment(restarted, bookingA, 'demo-fail-once-2');
+  assert.equal(retry.status, 201);
+  assert.equal(retry.body.data.status, 'SUCCEEDED');
+  assert.notEqual(retry.body.data.id, first.body.data.id);
+  assert.equal(repository.payments.filter((p) => p.booking_id === bookingA).length, 2);
+});
+
+test('same-key POST recovers stale PENDING while GET and a different key leave it untouched', async () => {
+  const { app, repository } = fixture();
+  const service = new PaymentService(repository, new MockPaymentProvider());
+  const prepared = await service.prepare(userA, bookingA, 'stale-pending-key');
+  const pending = repository.payments[0];
+  const recent = await postPayment(app, bookingA, 'stale-pending-key');
+  assert.equal(recent.body.data.status, 'PENDING');
+  pending.created_at = new Date(Date.now() - 31_000).toISOString();
+  const lookup = await request(app).get(`/api/v1/bookings/${bookingA}/payment`)
+    .set('Authorization', `Bearer ${token(userA)}`);
+  assert.equal(lookup.body.data.status, 'PENDING');
+  const other = await postPayment(app, bookingA, 'unrelated-payment-key');
+  assert.equal(other.body.data.status, 'PENDING');
+  assert.equal(other.headers['idempotency-replayed'], undefined);
+  const recovery = await postPayment(app, bookingA, 'stale-pending-key');
+  assert.equal(recovery.status, 200);
+  assert.equal(recovery.headers['idempotency-replayed'], 'true');
+  assert.equal(recovery.body.data.id, prepared.payment.id);
+  assert.equal(recovery.body.data.status, 'FAILED');
+  assert.equal((await service.finalize(bookingA, pending.id, { success: true, transactionId: 'late' })).status, 'FAILED');
+  assert.equal((await postPayment(app, bookingA, 'fresh-payment-key')).body.data.status, 'SUCCEEDED');
+});
+
+test('provider timeout and demo recovery cannot overwrite a terminal or unrelated attempt', async () => {
+  const repository = new PaymentRepositoryFake();
+  let complete;
+  const provider = { charge: () => new Promise((resolve) => { complete = resolve; }) };
+  const service = new PaymentService(repository, provider, { providerTimeoutMs: 10 });
+  const timedOut = await service.create(userA, bookingA, 'timeout-demo-key');
+  assert.match(timedOut.payment.failure_reason, /timed out/);
+  complete({ success: true, transactionId: 'late' });
+  assert.equal((await service.getLatest(userA, bookingA)).status, 'FAILED');
+  const active = await service.prepare(userA, bookingA, 'new-pending-key');
+  const newPayment = repository.payments.at(-1);
+  newPayment.created_at = new Date(Date.now() - 31_000).toISOString();
+  assert.equal(await service.recoverDemoPayment(active.payment.id, new Map([[bookingB, 'SUCCESS']])), null);
+  assert.equal((await service.recoverDemoPayment(active.payment.id, new Map([[bookingA, 'SUCCESS']]))).status, 'FAILED');
+  assert.equal(await service.recoverDemoPayment(active.payment.id, new Map([[bookingA, 'SUCCESS']])), null);
+});
 
 test('POST payment requires authentication', async () => {
   const { app } = fixture();
@@ -344,7 +418,7 @@ test('provider failure marks the attempt FAILED', async () => {
   assert.equal(response.status, 201);
   assert.equal(response.body.data.status, 'FAILED');
   assert.equal(response.body.data.provider_transaction_id, null);
-  assert.equal(response.body.data.failure_reason, 'Provider declined');
+  assert.equal(response.body.data.failure_reason, 'Mock payment provider failed');
   assert.equal(repository.payments.some((payment) => payment.status === 'SUCCEEDED'), false);
 });
 

@@ -21,7 +21,7 @@ import { errorHandler, notFound } from './middleware/error-handler.js';
 export function createApp({ pool, config, repository = new BookingRepository(pool),
   reviewRepository = new ReviewRepository(pool), reviewService, reviewController,
   identityClient = createIdentityClient(config), notificationClient = createNotificationClient(config), dispatcher,
-  paymentProvider = new MockPaymentProvider(), mediaStorage = createMediaStorage(config) }) {
+  paymentProvider = new MockPaymentProvider(config.paymentDemo), mediaStorage = createMediaStorage(config) }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());

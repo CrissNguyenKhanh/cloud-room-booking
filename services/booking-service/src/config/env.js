@@ -1,5 +1,6 @@
 import "dotenv/config";
 import { z } from "zod";
+import { loadPaymentDemo } from "./payment-demo.js";
 
 const optionalText = z
   .string()
@@ -65,6 +66,7 @@ export function loadConfig(env = process.env) {
     port: data.PORT,
     frontendOrigin: data.FRONTEND_ORIGIN,
     databaseUrl: data.BOOKING_DATABASE_URL,
+    paymentDemo: loadPaymentDemo({ ...env, NODE_ENV: data.NODE_ENV }),
     databaseConnectionTimeoutMs: data.DATABASE_CONNECTION_TIMEOUT_MS,
     jwtSecret: data.JWT_SECRET,
     jwtIssuer: data.JWT_ISSUER,
