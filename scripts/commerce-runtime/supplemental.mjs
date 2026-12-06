@@ -25,7 +25,7 @@ export async function supplemental(ctx) {
     const id = randomUUID();
     const room = randomUUID();
     await seeds.seedRoom(pool, room);
-    await seeds.seedBooking(pool, id, room, customer, 8);
+    await seeds.seedBooking(pool, id, room, customer, 120);
     return id;
   }
   async function paymentWorker(action,booking,key = '') {

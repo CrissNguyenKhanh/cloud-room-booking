@@ -226,7 +226,7 @@ try {
   console.log('Public catalog real-mode smoke: both PostgreSQL fixture rows visible');
   await runCase(['H12/TC-19'], 'public PostgreSQL catalog fields and live reload checked against the original H12 no-CTA criterion', async () => {
     const image = 'https://catalog-image.example.test/fixture.png';
-    const pixels = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l6sAAAAASUVORK5CYII=','base64');
+    const pixels = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=','base64');
     await guest.route(image,(route) => route.fulfill({contentType:'image/png',body:pixels}));
     const first = guest.locator('article').filter({hasText:'Dịch vụ kiểm thử A'});
     const second = guest.locator('article').filter({hasText:'Dịch vụ kiểm thử B'});
@@ -260,22 +260,30 @@ try {
     let hits = 0;
     await guest.route('https://catalog-image.example.test/broken.png', (route) => route.abort('failed'));
     const release = Promise.withResolvers();
-    await guest.route('**/api/v1/services', async (route) => {
+    const catalogUrl = backend + '/api/v1/services';
+    const hold = async (route) => {
       hits += 1;
-      if (hits === 1) {
-        await release.promise;
-        return route.abort('failed');
-      }
+      if (hits === 1) await release.promise;
       return route.continue();
-    });
+    };
+    await guest.route(catalogUrl,hold);
+    await sql.query('ALTER TABLE booking.hotel_services RENAME TO hotel_services_unavailable_ci');
     try {
       await guest.reload({ waitUntil: 'domcontentloaded' });
       await guest.getByRole('status').getByText('Đang tải danh mục dịch vụ…').waitFor();
-    } finally { release.resolve(); }
-    await guest.getByText('Không thể tải danh mục dịch vụ', { exact:true }).waitFor();
+      const failed = guest.waitForResponse((res) => res.url() === catalogUrl && res.status() === 500);
+      release.resolve();
+      await failed;
+      await guest.getByRole('heading',{name:'Không thể tải danh mục dịch vụ',exact:true}).waitFor();
+    } finally {
+      release.resolve();
+      await sql.query('ALTER TABLE booking.hotel_services_unavailable_ci RENAME TO hotel_services');
+    }
     const retry = guest.getByRole('button', { name:'Thử lại' });
-    await retry.focus();
-    assert.equal(await retry.evaluate((node) => node.matches(':focus-visible')),true);
+    for (let tab = 0; tab < 30 && !(await retry.evaluate((node) => node === document.activeElement)); tab += 1) {
+      await guest.keyboard.press('Tab');
+    }
+    assert.equal(await retry.evaluate((node) => node === document.activeElement && node.matches(':focus-visible')),true);
     await guest.keyboard.press('Space');
     const firstCard = guest.locator('article').filter({ hasText:'Dịch vụ kiểm thử A' });
     const secondCard = guest.locator('article').filter({ hasText:'Dịch vụ kiểm thử B' });
@@ -289,7 +297,7 @@ try {
       assert.equal(await pageWidth(guest),true);
     }
     assert.equal(hits,2);
-    await guest.unroute('**/api/v1/services');
+    await guest.unroute(catalogUrl,hold);
     await guest.setViewportSize({width:360,height:850});
     await guest.screenshot({path:join(evidence,'public-catalog.png')});
   });
@@ -297,12 +305,23 @@ try {
   let orderId;
   async function place(booking) {
     await user.goto(primary + `/services/${fixtureCatalog}/order`);
-    await user.getByLabel('Booking').selectOption(booking);
+    await chooseBooking(booking);
     await user.getByRole('button',{name:'Tiếp tục xác nhận'}).click();
     await user.getByRole('button',{name:'Xác nhận đặt',exact:true}).click();
     await user.waitForURL(/\/services\/orders\/[0-9a-f-]+$/);
     await user.getByRole('heading',{name:'Đã đặt dịch vụ'}).waitFor();
     return new URL(user.url()).pathname.split('/').at(-1);
+  }
+  async function chooseBooking(id) {
+    const booking = user.getByLabel('Booking');
+    await booking.waitFor();
+    for (let page = 0; page < 5 && !(await booking.locator(`option[value="${id}"]`).count()); page += 1) {
+      const more = user.getByRole('button',{name:'Tải thêm booking'});
+      if (!(await more.count())) break;
+      await more.click();
+      await booking.waitFor();
+    }
+    await booking.selectOption(id);
   }
   await runCase(['003/TC-19'], 'customer creates, reconciles one lost POST and reloads own receipt on two viewports', async () => {
     await user.setViewportSize({ width: 360, height: 850 });
@@ -315,14 +334,7 @@ try {
       return route.fulfill({ response: result });
     });
     await user.goto(primary + `/services/${fixtureCatalog}/order`);
-    const booking = user.getByLabel('Booking');
-    for (let page = 0; page < 5 && !(await booking.locator(`option[value="${bookings.browserOrder}"]`).count()); page += 1) {
-      const more = user.getByRole('button',{name:'Tải thêm booking'});
-      if (!(await more.count())) break;
-      await more.click();
-      await booking.waitFor();
-    }
-    await booking.selectOption(bookings.browserOrder);
+    await chooseBooking(bookings.browserOrder);
     await user.getByRole('button',{name:'Tiếp tục xác nhận'}).click();
     await user.getByRole('button',{name:'Xác nhận đặt',exact:true}).click();
     await user.getByRole('button',{name:'Gửi lại cùng yêu cầu'}).click();
