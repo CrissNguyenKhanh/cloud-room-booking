@@ -1,5 +1,7 @@
 # Test matrix · 006
 
+Runtime 8/8 PASS. [Final review và bằng chứng](final-review.md)
+
 | Case | AC | Lớp | Bằng chứng mong đợi |
 | --- | --- | --- | --- |
 | TC-01 | AC-01, AC-02, AC-11 | BE, PG | Phòng chưa paid, không dịch vụ, miễn phí và hủy với phí dịch vụ. |
