@@ -82,6 +82,14 @@ export async function verifyInvoiceBrowser({browser,manager,login,primary,backen
       for (const width of [360,1280]) {
         await customer.setViewportSize({width,height:850});
         assert.equal(await pageWidth(customer),true);
+        for (const cell of await sheet.locator('.invoice-amounts td').all()) {
+          const lines = await cell.evaluate((node) => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getClientRects().length;
+          });
+          assert.equal(lines,1,'A displayed VND amount must stay on one line');
+        }
       }
       await customer.setViewportSize({width:360,height:850});
       await customer.screenshot({path:join(evidence,'invoice-customer-mobile.png'),fullPage:true});
