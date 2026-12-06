@@ -1,0 +1,104 @@
+name: Commerce runtime verification
+
+on:
+  push:
+    branches: [test/commerce-runtime-verification]
+    paths:
+      - .github/workflows/commerce-runtime-verification.yml
+      - scripts/commerce-runtime/**
+      - services/booking-service/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: commerce-runtime-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verification:
+    if: github.ref == 'refs/heads/test/commerce-runtime-verification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    env:
+      FE_SHA: af5e9289a0b480a57b647d3394e7cdc7028c7ec2
+      BE_CHECKPOINT: d230d52b2e4c92b1dd3c657506505dc54b156106
+      NODE_ENV: test
+      PGHOST: 127.0.0.1
+      PGPORT: '55433'
+      PGUSER: commerce_lab
+      PGPASSWORD: commerce-ci-disposable
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: commerce_clean
+          POSTGRES_USER: commerce_lab
+          POSTGRES_PASSWORD: commerce-ci-disposable
+        ports:
+          - 55433:5432
+        options: >-
+          --health-cmd "pg_isready -U commerce_lab -d commerce_clean"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Prepare isolated tools
+        run: |
+          git merge-base --is-ancestor "$BE_CHECKPOINT" HEAD
+          echo "::add-mask::$PGPASSWORD"
+          mkdir -p runtime-evidence
+          for service in identity-service booking-service notification-service; do
+            npm --prefix "services/$service" ci
+          done
+      - name: PostgreSQL migrations and harnesses
+        id: pg
+        run: node scripts/commerce-runtime/postgres.mjs
+      - name: Backend full regression
+        if: ${{ !cancelled() }}
+        run: |
+          npm run check
+          set -o pipefail
+          npm test 2>&1 | tee runtime-evidence/backend-regression.log
+      - name: Checkout public frontend by SHA
+        id: fe
+        if: ${{ !cancelled() }}
+        run: |
+          git init "$RUNNER_TEMP/commerce-fe"
+          git -C "$RUNNER_TEMP/commerce-fe" fetch --depth=1 https://github.com/CrissNguyenKhanh/MiroCloudFE.git "$FE_SHA"
+          git -C "$RUNNER_TEMP/commerce-fe" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/commerce-fe" rev-parse HEAD)" = "$FE_SHA"
+          npm --prefix "$RUNNER_TEMP/commerce-fe" ci
+      - name: Frontend full regression and real build
+        if: ${{ !cancelled() && steps.fe.outcome == 'success' }}
+        env:
+          VITE_IDENTITY_API_URL: http://127.0.0.1:3001
+          VITE_BOOKING_API_URL: http://127.0.0.1:3002
+          VITE_NOTIFICATION_API_URL: http://127.0.0.1:3003
+        run: |
+          set -o pipefail
+          VITE_USE_MOCK_API=true npm --prefix "$RUNNER_TEMP/commerce-fe" run test:run -- --maxWorkers=2 2>&1 | tee runtime-evidence/frontend-regression.log
+          VITE_USE_MOCK_API=false npm --prefix "$RUNNER_TEMP/commerce-fe" run build 2>&1 | tee runtime-evidence/frontend-build.log
+      - name: Browser with real services and database
+        if: ${{ !cancelled() && steps.fe.outcome == 'success' && steps.pg.outcome == 'success' }}
+        run: |
+          npm install --prefix "$RUNNER_TEMP/commerce-playwright" --no-audit --no-fund playwright@1.57.0
+          "$RUNNER_TEMP/commerce-playwright/node_modules/.bin/playwright" install --with-deps chromium
+          node scripts/commerce-runtime/browser.mjs
+      - name: Summarize acceptance evidence
+        if: ${{ !cancelled() }}
+        run: node scripts/commerce-runtime/report.mjs
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: commerce-runtime-${{ github.run_id }}-${{ github.run_attempt }}
+          path: runtime-evidence/
+          retention-days: 3
+          if-no-files-found: error

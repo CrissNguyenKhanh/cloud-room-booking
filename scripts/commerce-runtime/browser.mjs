@@ -1,0 +1,275 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { configFor, evidence, Pool, record, requireDisposableRunner, root, runCase, temp } from './support.mjs';
+
+requireDisposableRunner();
+const manifest = await readFile(join(temp, 'commerce-browser-fixture.json'), 'utf8').then(JSON.parse);
+const { credentials, bookings, modes, fixtureCatalog } = manifest;
+const { url, target } = configFor('commerce_clean');
+assert.ok(Object.values(manifest.cleanEnv).includes(url));
+assert.equal(manifest.cleanEnv.PAYMENT_MOCK_LAB_TARGET, target);
+const { chromium } = await import(join(temp, 'commerce-playwright/node_modules/playwright/index.mjs'));
+const primary = 'http://127.0.0.1:5173';
+const backend = 'http://127.0.0.1:3002';
+const services = [];
+const testEnv = {
+  ...process.env, NODE_ENV: 'test', IDENTITY_DATABASE_URL: url, BOOKING_DATABASE_URL: url,
+  NOTIFICATION_DATABASE_URL: url, FRONTEND_ORIGIN: primary,
+  IDENTITY_SERVICE_URL: 'http://127.0.0.1:3001', NOTIFICATION_SERVICE_URL: 'http://127.0.0.1:3003',
+  JWT_SECRET: credentials.jwt, JWT_ISSUER: 'commerce-runtime', JWT_AUDIENCE: 'commerce-runtime',
+  INTERNAL_SERVICE_KEY: credentials.internal, PAYMENT_MOCK_DEMO_ENABLED: 'true',
+  PAYMENT_MOCK_LAB_TARGET: target, PAYMENT_MOCK_FIXTURES: JSON.stringify(modes)
+};
+const sql = new Pool({ connectionString: url, connectionTimeoutMillis: 10000, statement_timeout: 10000 });
+let browser;
+function service(entry, cwd, env, args = []) {
+  const child = spawn(process.execPath, [entry, ...args], { cwd, env, stdio: 'ignore' });
+  services.push(child);
+}
+async function ready(url) {
+  for (let step = 0; step < 60; step += 1) {
+    try { if ((await fetch(url, { signal: AbortSignal.timeout(1000) })).ok) return; }
+    catch { /* Wait for startup. */ }
+    await delay(250);
+  }
+  throw new Error('Service startup timeout');
+}
+async function login(page, email) {
+  await page.goto(primary + '/login');
+  await page.getByLabel('Email').fill(email);
+  await page.getByLabel('Mật khẩu', { exact: true }).fill(credentials.password);
+  await page.getByRole('button', { name: 'Đăng nhập', exact: true }).click();
+  await page.waitForURL((url) => url.pathname !== '/login');
+}
+function pageWidth(page) {
+  return page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
+}
+const panel = (page) => page.locator('.payment-panel');
+const present = (page, text) => panel(page).getByText(text, { exact: true }).waitFor();
+const payButton = (page, name = 'Thanh toán mô phỏng') => panel(page).getByRole('button', { name, exact: true });
+async function payPage(page, booking) {
+  await page.goto(primary + '/booking/success/' + booking);
+  await panel(page).waitFor();
+}
+async function rows(id) {
+  return (await sql.query('SELECT id,status,idempotency_key,amount::int FROM booking.payments WHERE booking_id=$1 ORDER BY created_at,id', [id])).rows;
+}
+async function loseFirstPost(page, booking, expected) {
+  let count = 0;
+  await page.route(`**/api/v1/bookings/${booking}/payments`, async (route) => {
+    if (route.request().method() !== 'POST') return route.continue();
+    count += 1;
+    const result = await route.fetch();
+    if (count !== 1) return route.fulfill({ response: result });
+    const body = await result.json();
+    if (result.status() !== 201 || body.data?.status !== expected) return route.fulfill({ response: result });
+    return route.fulfill({ response: result, status: 503, json: { error: { code: 'TEST_RESPONSE_LOST' } } });
+  });
+  return () => count;
+}
+
+try {
+  for (const [name, port] of [['identity-service',3001],['booking-service',3002],['notification-service',3003]]) {
+    service('src/server.js', join(root,'services',name), { ...testEnv, PORT: String(port) });
+  }
+  const frontend = join(temp, 'commerce-fe');
+  service('node_modules/vite/bin/vite.js', frontend, process.env, ['preview','--host','127.0.0.1','--port','5173','--strictPort']);
+  try {
+    await Promise.all([primary, 'http://127.0.0.1:3001/ready', backend + '/ready', 'http://127.0.0.1:3003/ready'].map(ready));
+    browser = await chromium.launch();
+  } catch {
+    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-32','003/TC-19','004/TC-16','005/TC-12'],
+      'BLOCKED_ENVIRONMENT', 'real services or Chromium startup unavailable');
+    throw new Error('Browser environment did not start');
+  }
+
+  const user = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+  const manager = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+  for (const page of [user, manager]) page.setDefaultTimeout(9000);
+  await login(user, 'customer@example.test');
+  await login(manager, 'staff@example.test');
+  await runCase(['H02/TC-03'], 'live FAILURE renders browser status and persists one failed attempt', async () => {
+    await payPage(user, bookings.failure);
+    await payButton(user).click();
+    await present(user, 'Thanh toán thất bại');
+    await payButton(user, 'Thử lại thanh toán').waitFor();
+    const attempts = await rows(bookings.failure);
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].status, 'FAILED');
+  });
+  await runCase(['H02/TC-04','H02/TC-32'], 'live FAIL_ONCE retry, manual replay, reload and My Bookings', async () => {
+    await payPage(user, bookings.retry);
+    const first = user.waitForResponse((res) => res.url().endsWith('/payments') && res.request().method() === 'POST');
+    await payButton(user).click();
+    const response = await first;
+    const result = (await response.json()).data;
+    assert.equal(result.status, 'FAILED');
+    const headers = await response.request().allHeaders();
+    const replay = await user.request.post(backend + `/api/v1/bookings/${bookings.retry}/payments`, {
+      headers: { authorization: headers.authorization, 'Idempotency-Key': headers['idempotency-key'] },
+      data: { provider: 'MOCK' }
+    });
+    assert.equal(replay.status(), 200);
+    assert.equal((await replay.json()).data.id, result.id);
+    assert.equal(replay.headers()['idempotency-replayed'], 'true');
+    await payButton(user, 'Thử lại thanh toán').click();
+    await present(user, 'Đã thanh toán');
+    await user.reload();
+    await present(user, 'Đã thanh toán');
+    const attempts = await rows(bookings.retry);
+    assert.deepEqual(attempts.map((attempt) => attempt.status), ['FAILED','SUCCEEDED']);
+    assert.notEqual(attempts[0].idempotency_key, attempts[1].idempotency_key);
+    assert.equal(attempts[1].amount, 100000);
+    const { rows: [{ booking_code: code }] } = await sql.query('SELECT booking_code FROM booking.bookings WHERE id=$1', [bookings.retry]);
+    await user.goto(primary + '/bookings');
+    const card = user.locator('article.booking-card').filter({ hasText: code });
+    await card.getByText('Đã thanh toán', { exact: true }).waitFor();
+    await user.screenshot({ path: join(evidence, 'customer-bookings.png') });
+  });
+  await runCase(['H02/TC-12'], 'committed SUCCESS then lost response, GET only reconciliation', async () => {
+    await payPage(user, bookings.lostSuccess);
+    const posted = await loseFirstPost(user, bookings.lostSuccess, 'SUCCEEDED');
+    await payButton(user).click();
+    await present(user, 'Chưa xác nhận');
+    assert.equal((await rows(bookings.lostSuccess))[0].status,'SUCCEEDED');
+    await payButton(user, 'Kiểm tra trạng thái').click();
+    await present(user, 'Đã thanh toán');
+    assert.equal(posted(),1);
+    assert.equal((await rows(bookings.lostSuccess)).length,1);
+  });
+  await runCase(['H02/TC-13'], 'committed FAILED then lost response, GET keeps old key until POST replay', async () => {
+    await payPage(user, bookings.lostFailure);
+    const posted = await loseFirstPost(user, bookings.lostFailure, 'FAILED');
+    await payButton(user).click();
+    await present(user, 'Chưa xác nhận');
+    const [saved] = await rows(bookings.lostFailure);
+    assert.equal(saved.status, 'FAILED');
+    await payButton(user, 'Kiểm tra trạng thái').click();
+    const replayed = user.waitForResponse((res) => res.url().endsWith('/payments') && res.status() === 200);
+    await payButton(user, 'Gửi lại cùng yêu cầu').click();
+    assert.equal((await (await replayed).json()).data.id, saved.id);
+    await payButton(user, 'Thử lại thanh toán').waitFor();
+    assert.equal(posted(), 2);
+    assert.equal((await rows(bookings.lostFailure)).length, 1);
+  });
+
+  const guest = await browser.newPage({ viewport: { width: 360, height: 850 } });
+  await guest.goto(primary + '/services');
+  await guest.getByRole('heading', { name: 'Dịch vụ kiểm thử A', exact: true }).waitFor();
+  await guest.getByRole('heading', { name: 'Dịch vụ kiểm thử B', exact: true }).waitFor();
+  assert.equal(await pageWidth(guest), true);
+  console.log('Public catalog real-mode smoke: both PostgreSQL fixture rows visible');
+
+  let orderId;
+  async function place(booking) {
+    await user.goto(primary + `/services/${fixtureCatalog}/order`);
+    await user.getByLabel('Booking').selectOption(booking);
+    await user.getByRole('button',{name:'Tiếp tục xác nhận'}).click();
+    await user.getByRole('button',{name:'Xác nhận đặt',exact:true}).click();
+    await user.waitForURL(/\/services\/orders\/[0-9a-f-]+$/);
+    await user.getByRole('heading',{name:'Đã đặt dịch vụ'}).waitFor();
+    return new URL(user.url()).pathname.split('/').at(-1);
+  }
+  await runCase(['003/TC-19'], 'customer creates, reconciles one lost POST and reloads own receipt on two viewports', async () => {
+    await user.setViewportSize({ width: 360, height: 850 });
+    let hits = 0;
+    await user.route('**/api/v1/services/orders', async (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      hits += 1;
+      const result = await route.fetch();
+      if (hits === 1 && result.status() === 201) return route.fulfill({ response: result, status: 503, json: { error: { code: 'TEST_RESPONSE_LOST' } } });
+      return route.fulfill({ response: result });
+    });
+    await user.goto(primary + `/services/${fixtureCatalog}/order`);
+    const booking = user.getByLabel('Booking');
+    for (let page = 0; page < 5 && !(await booking.locator(`option[value="${bookings.browserOrder}"]`).count()); page += 1) {
+      const more = user.getByRole('button',{name:'Tải thêm booking'});
+      if (!(await more.count())) break;
+      await more.click();
+      await booking.waitFor();
+    }
+    await booking.selectOption(bookings.browserOrder);
+    await user.getByRole('button',{name:'Tiếp tục xác nhận'}).click();
+    await user.getByRole('button',{name:'Xác nhận đặt',exact:true}).click();
+    await user.getByRole('button',{name:'Gửi lại cùng yêu cầu'}).click();
+    await user.waitForURL(/\/services\/orders\/[0-9a-f-]+$/);
+    orderId = new URL(user.url()).pathname.split('/').at(-1);
+    await user.getByRole('heading',{name:'Đã đặt dịch vụ'}).waitFor();
+    assert.equal(await pageWidth(user), true);
+    assert.equal(hits,2);
+    const { rows: [row] } = await sql.query('SELECT count(*)::int AS n FROM booking.service_orders WHERE booking_id=$1', [bookings.browserOrder]);
+    assert.equal(row.n,1);
+    await user.setViewportSize({width:1280,height:850});
+    await user.reload();
+    await user.getByRole('heading',{name:'Đã đặt dịch vụ'}).waitFor();
+    assert.equal(await pageWidth(user), true);
+    await user.unroute('**/api/v1/services/orders');
+  });
+
+  if (orderId) await runCase(['004/TC-16'], 'staff lifecycle and customer tracking use real PostgreSQL on two viewports', async () => {
+    await manager.goto(primary + '/services/manage');
+    await manager.getByLabel('Mã đơn hoặc mã booking').fill(orderId);
+    await manager.getByRole('button',{name:'Áp dụng'}).click();
+    await manager.getByRole('link',{name:'Xem đơn'}).click();
+    for (const label of ['Tiếp nhận','Bắt đầu xử lý','Hoàn thành']) {
+      await manager.getByRole('button',{name:label,exact:true}).click();
+      await manager.getByRole('dialog').getByRole('button',{name:'Xác nhận',exact:true}).click();
+      await manager.getByRole('dialog').waitFor({state:'hidden'});
+    }
+    await manager.getByText('Hoàn thành', { exact:true }).first().waitFor();
+    for (const width of [360,1280]) {
+      await manager.setViewportSize({width,height:850});
+      assert.equal(await pageWidth(manager),true);
+      await user.setViewportSize({width,height:850});
+      await user.goto(primary + '/services/orders');
+      await user.locator(`a[href="/services/orders/${orderId}"]`).click();
+      await user.getByText('Hoàn thành',{exact:true}).waitFor();
+      assert.equal(await pageWidth(user),true);
+    }
+    await manager.screenshot({path:join(evidence,'staff-history.png')});
+  });
+
+  if (orderId) await runCase(['005/TC-12'], 'catalog admin edits real rows and public/own screens on desktop and mobile', async () => {
+    await manager.goto(primary + '/services/admin');
+    await manager.getByRole('button',{name:'Thêm dịch vụ'}).click();
+    let dialog = manager.getByRole('dialog');
+    await dialog.getByLabel('Tên dịch vụ').fill('CI Extra Service');
+    await dialog.getByLabel('Mô tả').fill('Disposable service');
+    await dialog.getByLabel('Giá (VND)').fill('0');
+    await dialog.getByRole('button',{name:'Lưu dịch vụ'}).click();
+    await manager.getByText('Đã lưu dịch vụ.',{exact:true}).waitFor();
+    let row = manager.getByRole('row').filter({hasText:'Dịch vụ kiểm thử A'});
+    await row.getByRole('button',{name:'Chỉnh sửa'}).click();
+    dialog = manager.getByRole('dialog');
+    await dialog.getByLabel('Giá (VND)').fill('150000');
+    await dialog.getByRole('button',{name:'Lưu dịch vụ'}).click();
+    await manager.getByText('Đã lưu dịch vụ.',{exact:true}).waitFor();
+    const newOrder = await place(bookings.browserNew);
+    const snapshot = await sql.query('SELECT id,unit_price FROM booking.service_orders WHERE id = ANY($1::uuid[])', [[orderId,newOrder]]);
+    assert.equal(snapshot.rows.find((item) => item.id === orderId).unit_price,120000);
+    assert.equal(snapshot.rows.find((item) => item.id === newOrder).unit_price,150000);
+    row = manager.getByRole('row').filter({hasText:'Dịch vụ kiểm thử A'});
+    await row.getByRole('button',{name:'Chỉnh sửa'}).click();
+    dialog = manager.getByRole('dialog');
+    await dialog.getByLabel('Trạng thái').selectOption('UNAVAILABLE');
+    await dialog.getByRole('button',{name:'Lưu dịch vụ'}).click();
+    await dialog.getByRole('button',{name:'Xác nhận trạng thái'}).click();
+    await manager.getByText('Đã lưu dịch vụ.',{exact:true}).waitFor();
+    await guest.reload();
+    const publicCard = guest.locator('article').filter({hasText:'Dịch vụ kiểm thử A'});
+    await publicCard.getByText('Tạm không khả dụng',{exact:true}).waitFor();
+    assert.equal(await publicCard.getByRole('link',{name:'Đặt dịch vụ'}).count(),0);
+    for (const width of [360,1280]) {
+      await manager.setViewportSize({width,height:850});
+      assert.equal(await pageWidth(manager),true);
+    }
+    await manager.screenshot({path:join(evidence,'catalog-admin.png')});
+  });
+} finally {
+  await browser?.close();
+  for (const child of services) child.kill();
+  await sql.end();
+}
