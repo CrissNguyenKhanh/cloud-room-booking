@@ -7,5 +7,5 @@
 - [x] T005 [US1/US2] Hiển thị Membership ở account menu, loading/error/retry/confirmation.
 - [x] T006 [US3] Hiển thị staff list/detail và kiểm FE.
 - [x] T007 [US1/US2/US3] Chạy syntax, BE/FE full, production build và local review.
-- [ ] T008 [US1/US2/US3] Chạy PostgreSQL, migration, Chromium và 52 case regression.
-- [ ] T009 Lưu final review, cập nhật roadmap, normal push và fetch xác minh.
+- [x] T008 [US1/US2/US3] Chạy PostgreSQL, migration, Chromium và 52 case regression.
+- [x] T009 Lưu final review, cập nhật roadmap, normal push và fetch xác minh.
