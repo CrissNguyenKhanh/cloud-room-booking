@@ -1,11 +1,13 @@
 import { Router } from 'express';
 import { asyncHandler } from '../utils/errors.js';
-import { authMiddleware, requireRole } from '../middleware/auth.js';
+import { authMiddleware, requireRole, requireRoles } from '../middleware/auth.js';
 
-export function createRoutes({ controller, mediaController, pool, config }) {
+export function createRoutes({ controller, mediaController, operationsController, pool, config }) {
   const router = Router();
   const auth = authMiddleware(config);
   const admin = [auth, requireRole('ADMIN')];
+  const receptionRoles = [auth, requireRoles('RECEPTIONIST', 'MANAGER', 'ADMIN')];
+  const housekeepingRoles = [auth, requireRoles('HOUSEKEEPING', 'MANAGER', 'ADMIN')];
 
   router.get('/health', (_req, res) =>
     res.json({ status: 'ok', service: config.serviceName })
@@ -29,6 +31,10 @@ export function createRoutes({ controller, mediaController, pool, config }) {
   router.get('/api/v1/bookings/me', auth, asyncHandler(controller.myBookings));
   router.get('/api/v1/bookings/:id', auth, asyncHandler(controller.getMyBooking));
   router.post('/api/v1/bookings/:id/cancel', auth, asyncHandler(controller.cancelMine));
+
+  router.get('/api/v1/operations/reception/overview', ...receptionRoles, asyncHandler(operationsController.receptionOverview));
+  router.get('/api/v1/operations/housekeeping/tasks', ...housekeepingRoles, asyncHandler(operationsController.housekeepingTasks));
+  router.patch('/api/v1/operations/housekeeping/tasks/:taskId/status', ...housekeepingRoles, asyncHandler(operationsController.updateHousekeepingTaskStatus));
 
   // ----- Admin: quản lý phòng -----
   router.post('/api/v1/admin/rooms', ...admin, asyncHandler(controller.createRoom));

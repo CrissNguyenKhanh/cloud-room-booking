@@ -19,3 +19,6 @@ export function authMiddleware(config) {
 }
 export const requireRole = (role) => (req, _res, next) => req.user?.role === role
   ? next() : next(new ApiError(403, 'FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này'));
+
+export const requireRoles = (...roles) => (req, _res, next) => roles.includes(req.user?.role)
+  ? next() : next(new ApiError(403, 'FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này'));

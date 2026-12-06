@@ -7,7 +7,6 @@ import { createApp } from '../src/app.js';
 
 const roomId = '11111111-1111-4111-8111-111111111111';
 const room2Id = '22222222-2222-4222-8222-222222222222';
-const slotId = '33333333-3333-4333-8333-333333333333';
 const userA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const userB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const futureDate = (days = 2) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
@@ -29,9 +28,8 @@ function token(userId, role = 'USER') {
 class FakeRepository {
   constructor() {
     this.pool = this;
-    this.rooms = [{ id: roomId, name: 'Room A', capacity: 8, equipment: [], active: true },
-      { id: room2Id, name: 'Room B', capacity: 8, equipment: [], active: true }];
-    this.slots = [{ id: slotId, code: 'SLOT-1', start_time: '08:00', end_time: '10:00', active: true }];
+    this.rooms = [{ id: roomId, room_number: '101', name: 'Room A', price_per_night: 100, capacity: 8, equipment: [], active: true },
+      { id: room2Id, room_number: '102', name: 'Room B', price_per_night: 120, capacity: 8, equipment: [], active: true }];
     this.bookings = [];
     this.outbox = [];
     this.queue = Promise.resolve();
@@ -45,13 +43,16 @@ class FakeRepository {
   }
   async findIdempotent(_db, userId, key) { return this.bookings.find((b) => b.user_id === userId && b.idempotency_key === key) || null; }
   async findActiveRoom(_db, id) { return this.rooms.find((r) => r.id === id && r.active) || null; }
-  async findActiveSlot(_db, id) { return this.slots.find((s) => s.id === id && s.active) || null; }
   async insertBooking(_db, data) {
-    if (this.bookings.some((b) => b.room_id === data.roomId && b.booking_date === data.bookingDate && b.slot_id === data.slotId && b.status === 'CONFIRMED')) {
-      throw Object.assign(new Error('unique violation'), { code: '23505' });
+    if (this.bookings.some((b) => b.room_id === data.roomId && b.status === 'CONFIRMED'
+      && b.check_in_date < data.checkOutDate && data.checkInDate < b.check_out_date)) {
+      throw Object.assign(new Error('booking overlap'), { code: '23P01' });
     }
-    const booking = { id: randomUUID(), room_id: data.roomId, slot_id: data.slotId, booking_date: data.bookingDate,
-      user_id: data.userId, idempotency_key: data.idempotencyKey, request_hash: data.requestHash, status: 'CONFIRMED' };
+    const room = this.rooms.find(({ id }) => id === data.roomId);
+    const booking = { id: randomUUID(), booking_code: data.bookingCode, room_id: data.roomId, room_number: room.room_number,
+      room_name: room.name, room_type: 'standard', user_id: data.userId, idempotency_key: data.idempotencyKey,
+      request_hash: data.requestHash, status: 'CONFIRMED', check_in_date: data.checkInDate, check_out_date: data.checkOutDate,
+      nights: data.nights, guests: data.guests, price_per_night: data.pricePerNight, total_price: data.totalPrice };
     this.bookings.push(booking); return booking;
   }
   async insertOutbox(_db, event) {
@@ -61,10 +62,15 @@ class FakeRepository {
   }
   async listRooms() { return this.rooms.filter((r) => r.active); }
   async getRoom(id) { return this.rooms.find((r) => r.id === id && r.active) || null; }
-  async availability(id, date) { return this.slots.map((s) => ({ ...s, available: !this.bookings.some((b) => b.room_id === id && b.booking_date === date && b.slot_id === s.id && b.status === 'CONFIRMED') })); }
-  async listMine(userId) { return this.bookings.filter((b) => b.user_id === userId); }
+  async listMine(userId, { status, when, today, page, limit }) {
+    const bookings = this.bookings.filter((b) => b.user_id === userId && (!status || b.status === status)
+      && (!when || (when === 'upcoming' ? b.check_out_date >= today : b.check_out_date < today)));
+    const start = (page - 1) * limit;
+    return { bookings: bookings.slice(start, start + limit), total: bookings.length };
+  }
+  async getBookingView(_db, id) { const { request_hash: _hash, ...booking } = this.bookings.find((b) => b.id === id) ?? {}; return booking.id ? booking : null; }
   async findBooking(_db, id) { return this.bookings.find((b) => b.id === id) || null; }
-  async markCancelled(_db, id, reason) { const booking = this.bookings.find((b) => b.id === id); booking.status = 'CANCELLED'; booking.cancel_reason = reason; return booking; }
+  async markCancelled(_db, id, reason) { const booking = this.bookings.find((b) => b.id === id); booking.status = 'CANCELLED'; booking.cancel_reason = reason; return this.getBookingView(_db, id); }
   async getOutbox(id) { return this.outbox.find((event) => event.event_id === id) || null; }
   async listDueOutbox() { return this.outbox.filter((event) => event.status === 'PENDING'); }
   async markOutboxSent(id) { this.outbox.find((event) => event.event_id === id).status = 'SENT'; }
@@ -76,7 +82,7 @@ class FakeRepository {
 function fixture(repository = new FakeRepository(), customDispatcher = dispatcher) {
   return { repository, app: createApp({ pool, config, repository, identityClient, dispatcher: customDispatcher }) };
 }
-function postBooking(app, user, key, payload = { room_id: roomId, slot_id: slotId, booking_date: futureDate() }) {
+function postBooking(app, user, key, payload = { room_id: roomId, check_in_date: futureDate(), check_out_date: futureDate(4), guests: 2 }) {
   return request(app).post('/api/v1/bookings').set('Authorization', `Bearer ${token(user)}`).set('Idempotency-Key', key).send(payload);
 }
 
@@ -87,11 +93,11 @@ test('creates a valid booking and its outbox event', async () => {
   assert.equal(repository.bookings.length, 1); assert.equal(repository.outbox[0].event_type, 'BOOKING_CREATED');
 });
 
-test('rejects an invalid slot and a past date', async () => {
+test('rejects an unknown room and a past check-in date', async () => {
   const { app } = fixture();
-  const invalidSlot = await postBooking(app, userA, 'booking-key-0002', { room_id: roomId, slot_id: randomUUID(), booking_date: futureDate() });
-  assert.equal(invalidSlot.status, 404); assert.equal(invalidSlot.body.error.code, 'SLOT_NOT_FOUND');
-  const past = await postBooking(app, userA, 'booking-key-0003', { room_id: roomId, slot_id: slotId, booking_date: '2020-01-01' });
+  const invalidRoom = await postBooking(app, userA, 'booking-key-0002', { room_id: randomUUID(), check_in_date: futureDate(), check_out_date: futureDate(4), guests: 2 });
+  assert.equal(invalidRoom.status, 404); assert.equal(invalidRoom.body.error.code, 'ROOM_NOT_FOUND');
+  const past = await postBooking(app, userA, 'booking-key-0003', { room_id: roomId, check_in_date: '2020-01-01', check_out_date: '2020-01-03', guests: 2 });
   assert.equal(past.status, 400); assert.equal(past.body.error.code, 'VALIDATION_ERROR');
 });
 
@@ -124,7 +130,7 @@ test('same Idempotency-Key and payload replays the existing booking', async () =
 test('same Idempotency-Key with different payload returns 409', async () => {
   const { app } = fixture();
   await postBooking(app, userA, 'different-payload-key');
-  const response = await postBooking(app, userA, 'different-payload-key', { room_id: room2Id, slot_id: slotId, booking_date: futureDate() });
+  const response = await postBooking(app, userA, 'different-payload-key', { room_id: room2Id, check_in_date: futureDate(), check_out_date: futureDate(4), guests: 2 });
   assert.equal(response.status, 409); assert.equal(response.body.error.code, 'IDEMPOTENCY_KEY_REUSED');
 });
 
