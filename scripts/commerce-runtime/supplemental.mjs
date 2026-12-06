@@ -4,6 +4,9 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { BookingRepository } from '../../services/booking-service/src/repositories/booking-repository.js';
 import { MockPaymentProvider } from '../../services/booking-service/src/services/payment-provider.js';
 import { PaymentService } from '../../services/booking-service/src/services/payment-service.js';
+import { ServiceOrderRepository } from '../../services/booking-service/src/modules/commerce/service-order-repository.js';
+import { ServiceOrderService } from '../../services/booking-service/src/modules/commerce/service-order-service.js';
+import { ServiceCatalogAdminRepository } from '../../services/booking-service/src/modules/commerce/service-catalog-admin-repository.js';
 import { ServiceOrderManagementRepository } from '../../services/booking-service/src/modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from '../../services/booking-service/src/modules/commerce/service-order-management-service.js';
 import { validateCatalogFixture, assertCatalogFixtureConfig, seedCatalogFixtures } from '../../services/booking-service/scripts/seed-service-catalog-fixtures.js';
@@ -74,6 +77,32 @@ export async function supplemental(ctx) {
       assert.equal(again.headers['idempotency-replayed'],'true');
       assert.equal((await paymentQuery(pool,id)).length,1);
     }
+  });
+
+  await runCase(cases('22'), 'fixture-specific outcomes survive rollback, replay and fresh service instances', async () => {
+    const first = await fresh(), reset = await fresh(), alwaysFail = await fresh(), normal = await fresh();
+    const fixtures = new Map([[first,'FAIL_ONCE'],[reset,'FAIL_ONCE'],[alwaysFail,'FAILURE']]);
+    const createPayments = () => new PaymentService(new BookingRepository(pool), new MockPaymentProvider({ fixtures }));
+    const rollback = new BookingRepository(pool);
+    const failAfterInsert = new Error('Synthetic rollback after prepare');
+    const transact = rollback.transaction.bind(rollback);
+    rollback.transaction = (work) => transact(async (db) => {
+      await work(db);
+      throw failAfterInsert;
+    });
+    const doomed = new PaymentService(rollback,new MockPaymentProvider({ fixtures }));
+    await assert.rejects(doomed.create(customer,first,'ci-fixture-first'),failAfterInsert);
+    assert.deepEqual(await paymentQuery(pool,first),[]);
+    const firstFailed = await createPayments().create(customer,first,'ci-fixture-first');
+    assert.equal(firstFailed.payment.status,'FAILED');
+    const replay = await createPayments().create(customer,first,'ci-fixture-first');
+    assert.equal(replay.payment.id,firstFailed.payment.id);
+    assert.equal(replay.replayed,true);
+    assert.equal((await createPayments().getLatest(customer,first)).id,firstFailed.payment.id);
+    assert.equal((await createPayments().create(customer,first,'ci-fixture-retry')).payment.status,'SUCCEEDED');
+    assert.equal((await createPayments().create(customer,reset,'ci-fixture-reset')).payment.status,'FAILED');
+    assert.equal((await createPayments().create(customer,alwaysFail,'ci-fixture-fail')).payment.status,'FAILED');
+    assert.equal((await createPayments().create(customer,normal,'ci-fixture-normal')).payment.status,'SUCCEEDED');
   });
 
   const cancel = (id, auth, admin = false) => request(app).post(
@@ -209,6 +238,63 @@ export async function supplemental(ctx) {
       assert.deepEqual(await capture(),first);
       assert.ok(first.some((row)=>row.id===independent && row.price===0));
     } finally { connection.release(); }
+  });
+
+  await runCase(['003/TC-18','005/TC-11'], 'price and availability lock races in both orders and database checkout cutoff', async () => {
+    const booked = await fresh();
+    const catalog = new ServiceCatalogAdminRepository(pool);
+    const service = await catalog.create({ name:'Lock fixture',description:'Synthetic lab only',
+      price_amount:100,availability_status:'AVAILABLE' },staff);
+    const intent = { booking_id:booked,service_id:service.id,quantity:2 };
+    const orders = new ServiceOrderService(new ServiceOrderRepository(pool),repository);
+    async function orderFirst(edit, version) {
+      const held = Promise.withResolvers(), release = Promise.withResolvers();
+      const delayed = new ServiceOrderService(new ServiceOrderRepository(pool),{
+        transaction: (work) => repository.transaction(async (db) => {
+          const result = await work(db);
+          held.resolve(result);
+          await release.promise;
+          return result;
+        })
+      });
+      const created = delayed.create(customer,randomUUID(),intent);
+      try {
+        const result = await Promise.race([created,held.promise]);
+        const update = catalog.update(service.id,{ ...edit, expected_version:version },staff);
+        await sleep(60);
+        release.resolve();
+        await created;
+        assert.equal((await update).version,version + 1);
+        return result.order;
+      } finally { release.resolve(); }
+    }
+    async function catalogFirst(edit, version, error) {
+      const writer = await pool.connect();
+      try {
+        await writer.query('BEGIN');
+        await new ServiceCatalogAdminRepository(writer).update(service.id,{ ...edit,expected_version:version },staff);
+        const created = orders.create(customer,randomUUID(),intent);
+        const outcome = error ? assert.rejects(created,{code:error}) : created;
+        await sleep(60);
+        await writer.query('COMMIT');
+        return await outcome;
+      } finally { await writer.query('ROLLBACK'); writer.release(); }
+    }
+    const old = await orderFirst({ price_amount:200 },0);
+    assert.equal(old.unit_price,100);
+    const newPrice = await catalogFirst({ price_amount:300 },1);
+    assert.equal(newPrice.order.total_amount,600);
+    const placedBeforeClosing = await orderFirst({ availability_status:'UNAVAILABLE' },2);
+    assert.equal(placedBeforeClosing.unit_price,300);
+    await catalog.update(service.id,{availability_status:'AVAILABLE',expected_version:3},staff);
+    await catalogFirst({ availability_status:'UNAVAILABLE' },4,'SERVICE_UNAVAILABLE');
+    await catalog.update(service.id,{availability_status:'AVAILABLE',expected_version:5},staff);
+    await pool.query("UPDATE booking.bookings SET check_in_date=current_date-1,check_out_date=current_date WHERE id=$1",[booked]);
+    await assert.rejects(orders.create(customer,randomUUID(),intent),{code:'BOOKING_NOT_ELIGIBLE'});
+    assert.equal((await orders.getOwn(customer,old.id)).unit_price,100);
+    await pool.query("UPDATE booking.bookings SET status='CANCELLED' WHERE id=$1",[booked]);
+    await assert.rejects(orders.create(customer,randomUUID(),intent),{code:'BOOKING_NOT_ELIGIBLE'});
+    assert.equal((await orders.getOwn(customer,newPrice.order.id)).total_amount,600);
   });
 
   const management = new ServiceOrderManagementService(new ServiceOrderManagementRepository(pool),repository);

@@ -113,7 +113,7 @@ const roomId = randomUUID();
 const bookings = Object.fromEntries([
   'pgPayment', 'pgOrder', 'pgManagement', 'pgAdmin', 'success', 'failure', 'retry',
   'lostSuccess', 'lostFailure', 'browserOrder', 'browserNew', 'unitSuccess', 'race', 'failOnce',
-  'cancelled', 'zero', 'testInvalid', 'unitOther'
+  'cancelled', 'zero', 'testInvalid', 'unitOther', 'unitPaidThenCancelled'
 ].map((name) => [name, randomUUID()]));
 
 async function seedRoom(client, id) {
@@ -148,7 +148,8 @@ async function seedCatalog(client, env, target) {
 }
 
 const modes = { [bookings.pgPayment]: 'FAIL_ONCE', [bookings.failure]: 'FAILURE',
-  [bookings.retry]: 'FAIL_ONCE', [bookings.lostFailure]: 'FAIL_ONCE', [bookings.failOnce]: 'FAIL_ONCE' };
+  [bookings.retry]: 'FAIL_ONCE', [bookings.lostFailure]: 'FAIL_ONCE', [bookings.failOnce]: 'FAIL_ONCE',
+  [bookings.unitPaidThenCancelled]: 'FAILURE' };
 const demo = { ...cleanEnv, PAYMENT_MOCK_DEMO_ENABLED: 'true', PAYMENT_MOCK_LAB_TARGET: clean.target,
   PAYMENT_MOCK_FIXTURES: JSON.stringify(modes) };
 const harness = (file, options) => nodeFile(`services/booking-service/tests/${file}.integration.test.js`, { ...demo, ...options }, { harness: true });
@@ -293,6 +294,12 @@ try {
     request(real).post(`/api/v1/bookings/${id}/payments`).set('Authorization', 'Bearer ' + auth)
       .set('Idempotency-Key', key).send(body);
   const get = (id, auth) => request(real).get(`/api/v1/bookings/${id}/payment`).set('Authorization', 'Bearer ' + auth);
+  await step('prepare cancelled booking with a genuine failed payment', async () => {
+    const failed = await post(bookings.unitPaidThenCancelled,'ci-cancelled-original').expect(201);
+    assert.equal(failed.body.data.status,'FAILED');
+    await request(real).post(`/api/v1/bookings/${bookings.unitPaidThenCancelled}/cancel`)
+      .set('Authorization','Bearer ' + token(customer)).send({ reason:'CI synthetic cancellation' }).expect(200);
+  });
   await runCase(['H02/TC-02','H02/TC-20'], 'payment success, GET and additional key preserve one paid row', async () => {
     const paid = await post(bookings.testInvalid, 'ci-pay-success').expect(201);
     const read = await get(bookings.testInvalid, token(customer)).expect(200);

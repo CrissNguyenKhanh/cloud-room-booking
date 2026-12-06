@@ -81,7 +81,7 @@ try {
     await Promise.all([primary, 'http://127.0.0.1:3001/ready', backend + '/ready', 'http://127.0.0.1:3003/ready'].map(ready));
     browser = await chromium.launch();
   } catch {
-    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-32','003/TC-19','004/TC-16','005/TC-12'],
+    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-18','H02/TC-32','H12/TC-20','003/TC-19','004/TC-16','005/TC-12'],
       'BLOCKED_ENVIRONMENT', 'real services or Chromium startup unavailable');
     throw new Error('Browser environment did not start');
   }
@@ -125,6 +125,7 @@ try {
     assert.equal(attempts[1].amount, 100000);
     const { rows: [{ booking_code: code }] } = await sql.query('SELECT booking_code FROM booking.bookings WHERE id=$1', [bookings.retry]);
     await user.goto(primary + '/bookings');
+    await user.getByRole('tab', { name:'Sắp tới', exact:true }).click();
     const card = user.locator('article.booking-card').filter({ hasText: code });
     await card.getByText('Đã thanh toán', { exact: true }).waitFor();
     await user.screenshot({ path: join(evidence, 'customer-bookings.png') });
@@ -134,6 +135,7 @@ try {
     const posted = await loseFirstPost(user, bookings.lostSuccess, 'SUCCEEDED');
     await payButton(user).click();
     await present(user, 'Chưa xác nhận');
+    await panel(user).getByRole('alert').waitFor();
     assert.equal((await rows(bookings.lostSuccess))[0].status,'SUCCEEDED');
     await payButton(user, 'Kiểm tra trạng thái').click();
     await present(user, 'Đã thanh toán');
@@ -145,6 +147,7 @@ try {
     const posted = await loseFirstPost(user, bookings.lostFailure, 'FAILED');
     await payButton(user).click();
     await present(user, 'Chưa xác nhận');
+    await panel(user).getByRole('alert').waitFor();
     const [saved] = await rows(bookings.lostFailure);
     assert.equal(saved.status, 'FAILED');
     await payButton(user, 'Kiểm tra trạng thái').click();
@@ -155,6 +158,23 @@ try {
     assert.equal(posted(), 2);
     assert.equal((await rows(bookings.lostFailure)).length, 1);
   });
+  await runCase(['H02/TC-18'], 'cancelled booking retains readable failure history and cannot be paid or replayed', async () => {
+    const initial = user.waitForResponse((res) => res.url().endsWith(`/${bookings.unitPaidThenCancelled}/payment`) && res.status() === 200);
+    await payPage(user, bookings.unitPaidThenCancelled);
+    await present(user, 'Thanh toán thất bại');
+    await panel(user).getByText('Booking đã hủy nên không thể thanh toán.').waitFor();
+    assert.equal(await payButton(user).count(), 0);
+    assert.equal(await payButton(user, 'Thử lại thanh toán').count(), 0);
+    const read = await (await initial).request().allHeaders();
+    for (const key of ['ci-cancelled-original','ci-cancelled-different']) {
+      const response = await user.request.post(backend + `/api/v1/bookings/${bookings.unitPaidThenCancelled}/payments`, {
+        headers: { authorization: read.authorization, 'Idempotency-Key': key }, data: { provider: 'MOCK' }
+      });
+      assert.equal(response.status(),409);
+      assert.equal((await response.json()).error.code,'BOOKING_NOT_PAYABLE');
+    }
+    assert.deepEqual((await rows(bookings.unitPaidThenCancelled)).map((row) => row.status), ['FAILED']);
+  });
 
   const guest = await browser.newPage({ viewport: { width: 360, height: 850 } });
   await guest.goto(primary + '/services');
@@ -162,6 +182,44 @@ try {
   await guest.getByRole('heading', { name: 'Dịch vụ kiểm thử B', exact: true }).waitFor();
   assert.equal(await pageWidth(guest), true);
   console.log('Public catalog real-mode smoke: both PostgreSQL fixture rows visible');
+  await runCase(['H12/TC-20'], 'public real catalog delay and retry, broken/null images, keyboard and responsive layout', async () => {
+    await sql.query("UPDATE booking.hotel_services SET image_url=$1 WHERE id=$2", ['https://catalog-image.example.test/broken.png',fixtureCatalog]);
+    let hits = 0;
+    await guest.route('https://catalog-image.example.test/broken.png', (route) => route.abort('failed'));
+    const release = Promise.withResolvers();
+    await guest.route('**/api/v1/services', async (route) => {
+      hits += 1;
+      if (hits === 1) {
+        await release.promise;
+        return route.abort('failed');
+      }
+      return route.continue();
+    });
+    try {
+      await guest.reload({ waitUntil: 'domcontentloaded' });
+      await guest.getByRole('status').getByText('Đang tải danh mục dịch vụ…').waitFor();
+    } finally { release.resolve(); }
+    await guest.getByText('Không thể tải danh mục dịch vụ', { exact:true }).waitFor();
+    const retry = guest.getByRole('button', { name:'Thử lại' });
+    await retry.focus();
+    assert.equal(await retry.evaluate((node) => node.matches(':focus-visible')),true);
+    await guest.keyboard.press('Space');
+    const firstCard = guest.locator('article').filter({ hasText:'Dịch vụ kiểm thử A' });
+    const secondCard = guest.locator('article').filter({ hasText:'Dịch vụ kiểm thử B' });
+    for (const width of [360,1280]) {
+      await guest.setViewportSize({width,height:850});
+      for (const card of [firstCard,secondCard]) {
+        await card.scrollIntoViewIfNeeded();
+        await card.getByText('Chưa có ảnh',{exact:true}).waitFor();
+        assert.ok(await card.locator('p').textContent());
+      }
+      assert.equal(await pageWidth(guest),true);
+    }
+    assert.equal(hits,2);
+    await guest.unroute('**/api/v1/services');
+    await guest.setViewportSize({width:360,height:850});
+    await guest.screenshot({path:join(evidence,'public-catalog.png')});
+  });
 
   let orderId;
   async function place(booking) {
@@ -213,7 +271,7 @@ try {
     await manager.goto(primary + '/services/manage');
     await manager.getByLabel('Mã đơn hoặc mã booking').fill(orderId);
     await manager.getByRole('button',{name:'Áp dụng'}).click();
-    await manager.getByRole('link',{name:'Xem đơn'}).click();
+    await manager.locator(`a[href="/services/manage/${orderId}"]`).click();
     for (const label of ['Tiếp nhận','Bắt đầu xử lý','Hoàn thành']) {
       await manager.getByRole('button',{name:label,exact:true}).click();
       await manager.getByRole('dialog').getByRole('button',{name:'Xác nhận',exact:true}).click();

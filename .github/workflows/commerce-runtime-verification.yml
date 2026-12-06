@@ -83,6 +83,7 @@ jobs:
           VITE_IDENTITY_API_URL: http://127.0.0.1:3001
           VITE_BOOKING_API_URL: http://127.0.0.1:3002
           VITE_NOTIFICATION_API_URL: http://127.0.0.1:3003
+          VITE_SERVICE_CATALOG_IMAGE_HOSTS: catalog-image.example.test
         run: |
           set -o pipefail
           VITE_USE_MOCK_API=true npm --prefix "$RUNNER_TEMP/commerce-fe" run test:run -- --maxWorkers=2 2>&1 | tee runtime-evidence/frontend-regression.log
