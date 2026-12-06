@@ -35,8 +35,19 @@ export async function verifyInvoiceBrowser({browser,manager,login,primary,backen
       await manager.setViewportSize({width:1280,height:850});
       await manager.goto(primary+'/invoices/staff');
       await manager.getByLabel('Mã booking, payment hoặc chứng từ').fill(payment.id);
+      const matching = manager.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return url.pathname === '/api/v1/invoices/staff/payments' && url.searchParams.get('q') === payment.id;
+      });
       await manager.getByRole('button',{name:'Tìm giao dịch',exact:true}).click();
-      await manager.getByRole('button',{name:'Xem trước và phát hành',exact:true}).click();
+      const searched = await matching;
+      assert.equal(searched.status(),200);
+      const { data:[candidate] } = await searched.json();
+      assert.equal(candidate.payment_id,payment.id);
+      const row = manager.getByRole('article').filter({
+        has:manager.getByRole('heading',{name:'Booking '+candidate.booking_code,exact:true}),
+      });
+      await row.getByRole('button',{name:'Xem trước và phát hành',exact:true}).click();
       const dialog=manager.getByRole('dialog',{name:'Xác nhận phát hành',exact:true});
       await dialog.waitFor();
       await manager.screenshot({path:join(evidence,'invoice-staff-issuance.png'),fullPage:true});
@@ -107,6 +118,12 @@ export async function verifyInvoiceBrowser({browser,manager,login,primary,backen
       await customer.getByRole('region',{name:'Đối chiếu hiện tại'}).getByText('Thực thu',{exact:true}).waitFor();
       assert.equal(await pageWidth(customer),true);
       await customer.screenshot({path:join(evidence,'invoice-adjustment-mobile.png'),fullPage:true});
+      await customer.emulateMedia({media:'print'});
+      try {
+        await sheet.getByText('Mã giao dịch hoàn',{exact:true}).waitFor();
+        await sheet.locator('.invoice-print-only').filter({hasText:doc.invoice_number}).waitFor();
+        assert.equal(await customer.getByRole('region',{name:'Đối chiếu hiện tại'}).isVisible(),false);
+      } finally { await customer.emulateMedia({media:'screen'}); }
       await customer.getByRole('link',{name:'Xem booking và tổng kết chi phí',exact:true}).click();
       await customer.getByRole('button',{name:'Xem tổng kết chi phí',exact:true}).click();
       await customer.locator('[data-billing="room-refunded"]').filter({hasText:/1\.000\.000/}).waitFor();
