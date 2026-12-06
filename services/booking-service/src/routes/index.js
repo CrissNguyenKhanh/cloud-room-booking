@@ -2,6 +2,7 @@ import { Router } from "express";
 import { asyncHandler } from "../utils/errors.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
 import { requireOwnServiceOrdering, requireServiceOrderManagement } from "../modules/commerce/service-order-controller.js";
+import { createBookingBillingController } from "../modules/commerce/booking-billing.js";
 import { requireServiceCatalogAdmin } from "../modules/commerce/service-catalog-admin-controller.js";
 
 export function createRoutes({ controller, mediaController, reviewController, serviceCatalogController,
@@ -9,6 +10,9 @@ export function createRoutes({ controller, mediaController, reviewController, se
   const router = Router();
   const auth = authMiddleware(config);
   const admin = [auth, requireRole("ADMIN")];
+  const billing = createBookingBillingController(pool);
+  router.get("/api/v1/payments/bookings/:id/summary", auth, asyncHandler(billing.own));
+  router.get("/api/v1/payments/staff/bookings/:id/summary", auth, asyncHandler(billing.staff));
   router.get("/health", (_req, res) =>
     res.json({ status: "ok", service: config.serviceName }),
   );

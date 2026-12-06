@@ -26,7 +26,7 @@ Phạm Công Hiền phụ trách Commerce & Membership trong Booking Service, sc
 | 003 | Service Ordering | Checkpoint phát triển nội bộ. Local Verification PASS do Technical Reviewer chấp nhận. TC-16–TC-19 BLOCKED_ENVIRONMENT. 006 và 007 là TEMPORARY_MIGRATION_VERSION. [003 review](../specs/003-service-ordering/final-review.md) |
 | 004 | Service Order Management | Triển khai nội bộ từ checkpoint 003. State rules PROPOSED cho nhóm. Nghiệm thu PostgreSQL/browser real mode BLOCKED_ENVIRONMENT. [Đặc tả](../specs/004-service-order-management/spec.md) · [Backlog runtime](../specs/004-service-order-management/runtime-backlog.md) |
 | 005 | Service Administration | Triển khai nội bộ từ checkpoint 004. Role/giả định tích hợp nhóm vẫn PROPOSED. Runtime BLOCKED_ENVIRONMENT. [Đặc tả](../specs/005-service-administration/spec.md) · [Backlog](../specs/005-service-administration/runtime-backlog.md) |
-| 006 | Billing Integration | PROPOSED |
+| 006 | Billing Integration | Triển khai nội bộ tổng kết chi phí read-only sau khi 001–005 đạt 44/44. Settlement, checkout và phối hợp RBAC vẫn PROPOSED. [Đặc tả 006](../specs/006-billing-integration/spec.md) · [Runtime 001–005](../specs/005-service-administration/runtime-acceptance.md) |
 | 007 | Membership Profile | PROPOSED |
 | 008 | Loyalty Points | PROPOSED |
 | 009 | Membership Tiers & Benefits | PROPOSED |
