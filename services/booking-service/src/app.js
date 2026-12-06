@@ -18,6 +18,9 @@ import { createRoutes } from './routes/index.js';
 import { ServiceCatalogRepository } from './modules/commerce/service-catalog-repository.js';
 import { ServiceCatalogService } from './modules/commerce/service-catalog-service.js';
 import { createServiceCatalogController } from './modules/commerce/service-catalog-controller.js';
+import { ServiceCatalogAdminRepository } from './modules/commerce/service-catalog-admin-repository.js';
+import { ServiceCatalogAdminService } from './modules/commerce/service-catalog-admin-service.js';
+import { createServiceCatalogAdminController } from './modules/commerce/service-catalog-admin-controller.js';
 import { ServiceOrderRepository } from './modules/commerce/service-order-repository.js';
 import { ServiceOrderService } from './modules/commerce/service-order-service.js';
 import { createServiceOrderController } from './modules/commerce/service-order-controller.js';
@@ -33,7 +36,8 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   paymentProvider = new MockPaymentProvider(config.paymentDemo), mediaStorage = createMediaStorage(config),
   serviceCatalogRepository = new ServiceCatalogRepository(pool),
   serviceOrderRepository = new ServiceOrderRepository(pool),
-  serviceOrderManagementRepository = new ServiceOrderManagementRepository(pool) }) {
+  serviceOrderManagementRepository = new ServiceOrderManagementRepository(pool),
+  serviceCatalogAdminRepository = new ServiceCatalogAdminRepository(pool) }) {
   const app = express();
   app.disable('x-powered-by');
   app.use(helmet());
@@ -52,12 +56,15 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   const serviceCatalogController = createServiceCatalogController(
     new ServiceCatalogService(serviceCatalogRepository, config.catalogImageHosts)
   );
+  const serviceCatalogAdmin = createServiceCatalogAdminController(
+    new ServiceCatalogAdminService(serviceCatalogAdminRepository, config.catalogImageHosts)
+  );
   const serviceOrderController = createServiceOrderController(new ServiceOrderService(serviceOrderRepository, repository));
   const serviceOrderManagement = createServiceOrderManagementController(
     new ServiceOrderManagementService(serviceOrderManagementRepository, repository)
   );
   app.use(createRoutes({ controller, mediaController, reviewController: activeReviewController,
-    serviceCatalogController, serviceOrderController, serviceOrderManagement, pool, config }));
+    serviceCatalogController, serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, pool, config }));
   app.use(notFound);
   app.use(errorHandler(config));
   return app;

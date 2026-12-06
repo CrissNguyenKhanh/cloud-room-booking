@@ -1,4 +1,5 @@
 import { ApiError } from '../../utils/errors.js';
+import { approvedCatalogImage } from './service-catalog-image.js';
 
 export class ServiceCatalogService {
   constructor(repository, approvedHosts = []) {
@@ -7,15 +8,7 @@ export class ServiceCatalogService {
   }
 
   publicImage(value) {
-    if (typeof value !== 'string' || !value) return null;
-    try {
-      const url = new URL(value);
-      if (url.protocol === 'https:' && this.approvedHosts.has(url.hostname) &&
-          !url.username && !url.password && !url.port && !url.search && !url.hash) return url.href;
-    } catch {
-      return null;
-    }
-    return null;
+    return approvedCatalogImage(value, this.approvedHosts);
   }
 
   async list() {
