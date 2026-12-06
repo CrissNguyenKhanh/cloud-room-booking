@@ -1,5 +1,7 @@
 # Test matrix · 008
 
+Runtime 11/11 PASS, regression 61/61 PASS. [Final review và bằng chứng](final-review.md)
+
 | Case | AC | Lớp | Kiểm tra |
 | --- | --- | --- | --- |
 | TC-01 | AC-01, AC-02 | PG | Rule ACTIVE, floor, dưới ngưỡng, PENDING/FAILED, INACTIVE, booking-only, trước tham gia/policy. |
