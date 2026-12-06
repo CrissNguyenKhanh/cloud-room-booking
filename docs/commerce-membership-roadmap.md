@@ -1,0 +1,43 @@
+# CloudStay 2.0 — Commerce & Membership roadmap
+
+Phạm Công Hiền phụ trách Commerce & Membership trong Booking Service, schema `booking`, theo handoff tại `ad547e6`. Phân công dưới đây xác định người phụ trách chức năng. Phase, priority và milestone chỉ có hiệu lực khi nhóm duyệt riêng. [Commerce handoff](https://github.com/CrissNguyenKhanh/cloud-room-booking/blob/ad547e6d26e602120cb97d99b0c26deeafa26037/docs/team/HIEN-COMMERCE-HANDOFF.md#L3) · [Module boundaries](https://github.com/CrissNguyenKhanh/cloud-room-booking/blob/ad547e6d26e602120cb97d99b0c26deeafa26037/docs/contracts/MODULE-BOUNDARIES.md#L15)
+
+## Phạm vi được giao
+
+| Chức năng | Phạm vi milestone đã xác nhận |
+| --- | --- |
+| Payments | 001 · H02 Payment MOCK read/write theo contract hiện có. Phần mở rộng payment còn chờ phase/priority. |
+| Refunds | Đã giao phụ trách. Chưa duyệt phase, priority hoặc số milestone. |
+| Invoices | Đã giao phụ trách. Chưa duyệt phase, priority hoặc số milestone. |
+| Vouchers | Đã giao phụ trách. Chưa duyệt phase, priority hoặc số milestone. |
+| Promotions | Đã giao phụ trách. Chưa duyệt phase, priority hoặc số milestone. |
+| Membership | Đã giao phụ trách. Các đề mục trong roadmap cũ chỉ là đề xuất. |
+| Loyalty Points | Đã giao phụ trách. Các đề mục trong roadmap cũ chỉ là đề xuất. |
+| Hotel Services | 002 · H12 Service Catalog read-only. Quản trị và các phần mở rộng chưa được duyệt. |
+| Service Orders | Đã giao phụ trách. Đặt dịch vụ và quản lý đơn chưa được duyệt. |
+| Revenue Statistics | Đã giao phụ trách. Chưa chốt phase, priority, số milestone hoặc route. |
+
+## Milestone và đề xuất hiện có
+
+| Milestone | Phạm vi | Trạng thái roadmap |
+| --- | --- | --- |
+| 001 | H02 Payment MOCK | Phase 1 · D-01–D-05 `APPROVED_BY_HIEN`. Implementation và Gate 3 local đã kiểm chứng. PostgreSQL/browser real mode `BLOCKED_ENVIRONMENT`. [H02 final review](../specs/001-h02-payment-mock/final-review.md) |
+| 002 | H12 Service Catalog | Phase 1 · H12-D01–D03 `APPROVED_BY_HIEN`. Implementation và Gate 3 local đã kiểm chứng. PostgreSQL/browser real mode `BLOCKED_ENVIRONMENT`. Migration 006 tạm. [H12 final review](../specs/002-h12-service-catalog/final-review.md) |
+| 003 | Service Ordering | PROPOSED |
+| 004 | Service Order Management | PROPOSED |
+| 005 | Service Administration | PROPOSED |
+| 006 | Billing Integration | PROPOSED |
+| 007 | Membership Profile | PROPOSED |
+| 008 | Loyalty Points | PROPOSED |
+| 009 | Membership Tiers & Benefits | PROPOSED |
+| 010 | Final Integration & Release | PROPOSED |
+
+Các số 003–010 giữ để tham chiếu đề xuất trước đây. Khi lập roadmap tiếp theo, nhóm duyệt phase, priority, số thứ tự và nội dung từng milestone. Tham chiếu [H02](../specs/001-h02-payment-mock/spec.md) và [H12](../specs/002-h12-service-catalog/spec.md) trong backend theo SHA đã được duyệt.
+
+### Phase 1 Gate 3
+
+Cây H02/H12 tích hợp qua regression BE, FE và production build. Đã kiểm thêm overlay Platform/RBAC `ad547e6`. Release readiness chờ PostgreSQL riêng, browser real mode và Docker/cloud do Thạch phối hợp. [Bằng chứng tích hợp](../specs/phase1/integration-review.md) · [Runtime runbook](../specs/phase1/runtime-verification-runbook.md)
+
+### Revenue Statistics
+
+Handoff ghi `/api/v1/reports/revenue*`, còn module boundaries ghi `/api/v1/manager/revenue*`. Khánh và Hiền chốt một namespace, quyền `reports.read` và cách tích hợp FE trong milestone doanh thu. Cả hai route đang ở mức đề xuất. [Handoff route](https://github.com/CrissNguyenKhanh/cloud-room-booking/blob/ad547e6d26e602120cb97d99b0c26deeafa26037/docs/team/HIEN-COMMERCE-HANDOFF.md#L23) · [Module boundaries route](https://github.com/CrissNguyenKhanh/cloud-room-booking/blob/ad547e6d26e602120cb97d99b0c26deeafa26037/docs/contracts/MODULE-BOUNDARIES.md#L20)
