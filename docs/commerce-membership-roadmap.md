@@ -21,18 +21,22 @@ Phạm Công Hiền phụ trách Commerce & Membership trong Booking Service, sc
 
 | Milestone | Phạm vi | Trạng thái roadmap |
 | --- | --- | --- |
-| 001 | H02 Payment MOCK | Phase 1 · D-01–D-05 `APPROVED_BY_HIEN`. Implementation và Gate 3 local đã kiểm chứng. PostgreSQL/browser real mode `BLOCKED_ENVIRONMENT`. [H02 final review](../specs/001-h02-payment-mock/final-review.md) |
-| 002 | H12 Service Catalog | Phase 1 · H12-D01–D03 `APPROVED_BY_HIEN`. Implementation và Gate 3 local đã kiểm chứng. PostgreSQL/browser real mode `BLOCKED_ENVIRONMENT`. Migration 006 tạm. [H12 final review](../specs/002-h12-service-catalog/final-review.md) |
-| 003 | Service Ordering | Checkpoint phát triển nội bộ. Local Verification PASS do Technical Reviewer chấp nhận. TC-16–TC-19 BLOCKED_ENVIRONMENT. 006 và 007 là TEMPORARY_MIGRATION_VERSION. [003 review](../specs/003-service-ordering/final-review.md) |
-| 004 | Service Order Management | Triển khai nội bộ từ checkpoint 003. State rules PROPOSED cho nhóm. Nghiệm thu PostgreSQL/browser real mode BLOCKED_ENVIRONMENT. [Đặc tả](../specs/004-service-order-management/spec.md) · [Backlog runtime](../specs/004-service-order-management/runtime-backlog.md) |
-| 005 | Service Administration | Triển khai nội bộ từ checkpoint 004. Role/giả định tích hợp nhóm vẫn PROPOSED. Runtime BLOCKED_ENVIRONMENT. [Đặc tả](../specs/005-service-administration/spec.md) · [Backlog](../specs/005-service-administration/runtime-backlog.md) |
-| 006 | Billing Integration | Triển khai nội bộ tổng kết chi phí read-only sau khi 001–005 đạt 44/44. Settlement, checkout và phối hợp RBAC vẫn PROPOSED. [Đặc tả 006](../specs/006-billing-integration/spec.md) · [Runtime 001–005](../specs/005-service-administration/runtime-acceptance.md) |
-| 007 | Membership Profile | PROPOSED |
+| 001 | H02 Payment MOCK | Phase 1 · D-01–D-05 `APPROVED_BY_HIEN`. Runtime nội bộ PASS sau checkpoint 006. [H02 final review](../specs/001-h02-payment-mock/final-review.md) |
+| 002 | H12 Service Catalog | Phase 1 · H12-D01–D03 `APPROVED_BY_HIEN`. Runtime nội bộ PASS theo H12-CR-01. Migration 006 tạm. [H12 final review](../specs/002-h12-service-catalog/final-review.md) |
+| 003 | Service Ordering | Checkpoint phát triển nội bộ. Runtime nội bộ PASS do Technical Reviewer chấp nhận. 006 và 007 là TEMPORARY_MIGRATION_VERSION. [003 review](../specs/003-service-ordering/final-review.md) |
+| 004 | Service Order Management | Triển khai nội bộ từ checkpoint 003. State rules PROPOSED cho nhóm. Runtime nội bộ PASS. [Đặc tả](../specs/004-service-order-management/spec.md) · [Backlog runtime](../specs/004-service-order-management/runtime-backlog.md) |
+| 005 | Service Administration | Triển khai nội bộ từ checkpoint 004. Role/giả định tích hợp nhóm vẫn PROPOSED. Runtime nội bộ PASS. [Đặc tả](../specs/005-service-administration/spec.md) · [Backlog](../specs/005-service-administration/runtime-backlog.md) |
+| 006 | Billing Integration | Tổng kết chi phí read-only. Nghiệm thu nội bộ 001–006 đạt 52/52. Settlement, checkout và phối hợp RBAC vẫn PROPOSED. [Đặc tả 006](../specs/006-billing-integration/spec.md) · [Runtime 001–005](../specs/005-service-administration/runtime-acceptance.md) |
+| 007 | Membership Profile | Triển khai nội bộ, kiểm chứng theo ma trận 007. [Đặc tả](../specs/007-membership-profile/spec.md) |
 | 008 | Loyalty Points | PROPOSED |
 | 009 | Membership Tiers & Benefits | PROPOSED |
-| 010 | Final Integration & Release | PROPOSED |
+| 010 | Refunds | PROPOSED |
+| 011 | Invoices | PROPOSED |
+| 012 | Vouchers & Promotions | PROPOSED |
+| 013 | Revenue Statistics | PROPOSED |
+| 014 | Final Integration & Release | PROPOSED |
 
-Các số 003–010 giữ để tham chiếu đề xuất trước đây. Khi lập roadmap tiếp theo, nhóm duyệt phase, priority, số thứ tự và nội dung từng milestone. Tham chiếu [H02](../specs/001-h02-payment-mock/spec.md) và [H12](../specs/002-h12-service-catalog/spec.md) trong backend theo SHA đã được duyệt.
+Thứ tự 008–014 là đề xuất roadmap nội bộ. Tích hợp chung còn provisioning/RBAC, checkout và settlement, điều phối migration tạm, xác minh cloud. [Bằng chứng 52/52](../specs/006-billing-integration/final-review.md) Khi lập roadmap tiếp theo, nhóm duyệt phase, priority, số thứ tự và nội dung từng milestone. Tham chiếu [H02](../specs/001-h02-payment-mock/spec.md) và [H12](../specs/002-h12-service-catalog/spec.md) trong backend theo SHA đã được duyệt.
 
 ### Phase 1 Gate 3
 
