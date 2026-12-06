@@ -1,5 +1,7 @@
 # Test matrix · Membership Profile 007
 
+Runtime 9/9 PASS, regression 52/52 PASS. [Final review và evidence](final-review.md)
+
 | Case | AC | Lớp | Bằng chứng |
 | --- | --- | --- | --- |
 | TC-01 | AC-01, AC-11 | HTTP/PG | GET null và own sau enroll, ledger không đổi khi GET. |
