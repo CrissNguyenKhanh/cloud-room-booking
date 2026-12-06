@@ -23,7 +23,8 @@ const testEnv = {
   IDENTITY_SERVICE_URL: 'http://127.0.0.1:3001', NOTIFICATION_SERVICE_URL: 'http://127.0.0.1:3003',
   JWT_SECRET: credentials.jwt, JWT_ISSUER: 'commerce-runtime', JWT_AUDIENCE: 'commerce-runtime',
   INTERNAL_SERVICE_KEY: credentials.internal, PAYMENT_MOCK_DEMO_ENABLED: 'true',
-  PAYMENT_MOCK_LAB_TARGET: target, PAYMENT_MOCK_FIXTURES: JSON.stringify(modes)
+  PAYMENT_MOCK_LAB_TARGET: target, PAYMENT_MOCK_FIXTURES: JSON.stringify(modes),
+  SERVICE_CATALOG_IMAGE_HOSTS: 'catalog-image.example.test'
 };
 const sql = new Pool({ connectionString: url, connectionTimeoutMillis: 10000, statement_timeout: 10000 });
 let browser;
@@ -102,7 +103,7 @@ try {
     assert.equal(attempts.length, 1);
     assert.equal(attempts[0].status, 'FAILED');
   });
-  await runCase(['H02/TC-04','H02/TC-32'], 'live FAIL_ONCE retry, manual replay, reload and My Bookings', async () => {
+  await runCase(['H02/TC-04'], 'live FAIL_ONCE retry and same-key replay preserve two distinct attempts', async () => {
     await payPage(user, bookings.retry);
     const first = user.waitForResponse((res) => res.url().endsWith('/payments') && res.request().method() === 'POST');
     await payButton(user).click();
@@ -119,8 +120,16 @@ try {
     assert.equal(replay.headers()['idempotency-replayed'], 'true');
     await payButton(user, 'Thử lại thanh toán').click();
     await present(user, 'Đã thanh toán');
+    const attempts = await rows(bookings.retry);
+    assert.deepEqual(attempts.map((attempt) => attempt.status), ['FAILED','SUCCEEDED']);
+    assert.notEqual(attempts[0].idempotency_key, attempts[1].idempotency_key);
+    assert.notEqual(attempts[0].id, attempts[1].id);
+  });
+  await runCase(['H02/TC-32'], 'real-mode FAIL_ONCE success is durable in Booking Result and My Bookings', async () => {
+    await payPage(user,bookings.retry);
     await user.reload();
     await present(user, 'Đã thanh toán');
+    await panel(user).getByText('MOCK',{exact:true}).waitFor();
     const attempts = await rows(bookings.retry);
     assert.deepEqual(attempts.map((attempt) => attempt.status), ['FAILED','SUCCEEDED']);
     assert.notEqual(attempts[0].idempotency_key, attempts[1].idempotency_key);
@@ -256,9 +265,14 @@ try {
     }
   });
   await runCase(['H12/TC-20'], 'public real catalog delay and retry, broken/null images, keyboard and responsive layout', async () => {
-    await sql.query("UPDATE booking.hotel_services SET image_url=$1 WHERE id=$2", ['https://catalog-image.example.test/broken.png',fixtureCatalog]);
+    const brokenImage = 'https://catalog-image.example.test/broken.png';
+    await sql.query("UPDATE booking.hotel_services SET image_url=$1 WHERE id=$2", [brokenImage,fixtureCatalog]);
     let hits = 0;
-    await guest.route('https://catalog-image.example.test/broken.png', (route) => route.abort('failed'));
+    let brokenImageRequests = 0;
+    await guest.route(brokenImage, (route) => {
+      brokenImageRequests += 1;
+      return route.abort('failed');
+    });
     const release = Promise.withResolvers();
     const catalogUrl = backend + '/api/v1/services';
     const hold = async (route) => {
@@ -273,7 +287,9 @@ try {
       await guest.getByRole('status').getByText('Đang tải danh mục dịch vụ…').waitFor();
       const failed = guest.waitForResponse((res) => res.url() === catalogUrl && res.status() === 500);
       release.resolve();
-      await failed;
+      const response = await failed;
+      assert.equal((await response.json()).error.code,'INTERNAL_ERROR');
+      assert.ok(response.headers()['x-request-id']);
       await guest.getByRole('heading',{name:'Không thể tải danh mục dịch vụ',exact:true}).waitFor();
     } finally {
       release.resolve();
@@ -284,7 +300,9 @@ try {
       await guest.keyboard.press('Tab');
     }
     assert.equal(await retry.evaluate((node) => node === document.activeElement && node.matches(':focus-visible')),true);
+    const retried = guest.waitForResponse((res) => res.url() === catalogUrl && res.status() === 200);
     await guest.keyboard.press('Space');
+    assert.ok((await (await retried).json()).data.some((item) => item.id === fixtureCatalog && item.image_url === brokenImage));
     const firstCard = guest.locator('article').filter({ hasText:'Dịch vụ kiểm thử A' });
     const secondCard = guest.locator('article').filter({ hasText:'Dịch vụ kiểm thử B' });
     for (const width of [360,1280]) {
@@ -296,7 +314,7 @@ try {
       }
       assert.equal(await pageWidth(guest),true);
     }
-    assert.equal(hits,2);
+    assert.ok(brokenImageRequests > 0);
     await guest.unroute(catalogUrl,hold);
     await guest.setViewportSize({width:360,height:850});
     await guest.screenshot({path:join(evidence,'public-catalog.png')});
@@ -362,14 +380,18 @@ try {
       await manager.getByRole('dialog').getByRole('button',{name:'Xác nhận',exact:true}).click();
       await manager.getByRole('dialog').waitFor({state:'hidden'});
     }
-    await manager.getByText('Hoàn thành', { exact:true }).first().waitFor();
+    const history = manager.locator('.service-management__history li');
+    await history.nth(2).getByText('Hoàn thành',{exact:true}).waitFor();
+    const { rows: [completed] } = await sql.query('SELECT status,version::int FROM booking.service_orders WHERE id=$1',[orderId]);
+    assert.deepEqual(completed,{status:'COMPLETED',version:3});
     for (const width of [360,1280]) {
       await manager.setViewportSize({width,height:850});
       assert.equal(await pageWidth(manager),true);
       await user.setViewportSize({width,height:850});
       await user.goto(primary + '/services/orders');
       await user.locator(`a[href="/services/orders/${orderId}"]`).click();
-      await user.getByText('Hoàn thành',{exact:true}).waitFor();
+      await user.getByRole('heading',{name:'Đã đặt dịch vụ',exact:true}).waitFor();
+      await user.locator('.service-order__form .status-badge').filter({hasText:/^Hoàn thành$/}).waitFor();
       assert.equal(await pageWidth(user),true);
     }
     await manager.screenshot({path:join(evidence,'staff-history.png')});
