@@ -30,6 +30,7 @@ import { createServiceOrderManagementController } from './modules/commerce/servi
 import { LoyaltyRepository } from './modules/commerce/loyalty-repository.js';
 import { MembershipRepository } from './modules/commerce/membership-repository.js';
 import { createMembershipController } from './modules/commerce/membership-controller.js';
+import { createInvoiceController } from './modules/commerce/invoices.js';
 import { createRefundController } from './modules/commerce/refunds.js';
 import { requestContext } from './middleware/request-context.js';
 import { errorHandler, notFound } from './middleware/error-handler.js';
@@ -69,9 +70,10 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
     new ServiceOrderManagementService(serviceOrderManagementRepository, repository)
   );
   const membership = createMembershipController(membershipRepository, identityClient, loyaltyRepository);
+  const invoices = createInvoiceController(repository);
   const refunds = createRefundController({ repository, bookingService, dispatchAfterCommit: controller.dispatchAfterCommit });
   app.use(createRoutes({ controller, mediaController, reviewController: activeReviewController,
-    serviceCatalogController, serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, membership, refunds, pool, config }));
+    serviceCatalogController, serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, membership, refunds, invoices, pool, config }));
   app.use(notFound);
   app.use(errorHandler(config));
   return app;
