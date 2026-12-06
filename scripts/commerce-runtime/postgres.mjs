@@ -13,6 +13,7 @@ import { ServiceOrderService } from '../../services/booking-service/src/modules/
 import { ServiceOrderManagementRepository } from '../../services/booking-service/src/modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from '../../services/booking-service/src/modules/commerce/service-order-management-service.js';
 import { seedCatalogFixtures, assertCatalogFixtureConfig } from '../../services/booking-service/scripts/seed-service-catalog-fixtures.js';
+import { verifyInvoices, verifyInvoiceUpgrade } from './invoice-postgres.mjs';
 import { verifyRefunds, verifyRefundUpgrade } from './refund-postgres.mjs';
 import { verifyTiers } from './tier-postgres.mjs';
 import { verifyLoyalty } from './loyalty-postgres.mjs';
@@ -131,6 +132,8 @@ const staff = randomUUID();
 const other = randomUUID();
 const tierCustomer = randomUUID();
 const refundCustomer = randomUUID();
+const invoiceCustomer = randomUUID();
+const invoiceRoom = randomUUID();
 const roomId = randomUUID();
 const bookings = Object.fromEntries([
   'pgPayment', 'pgOrder', 'pgManagement', 'pgAdmin', 'success', 'failure', 'retry',
@@ -353,24 +356,27 @@ try {
   await verifyRefundUpgrade({
     old, pool, customer, seedRoom, seedBooking, ledger, migrations,
     migrateBoth: async () => [
-      await migrate('booking-service',upgradeEnv),
+      await migrateBookingThrough(12),
       await migrate('booking-service',cleanEnv),
-      await migrate('booking-service',upgradeEnv),
+      await migrateBookingThrough(12),
     ],
   });
 
+  await seedRoom(pool,invoiceRoom);
+  await pool.query('UPDATE booking.rooms SET price_per_night=1000000 WHERE id=$1',[invoiceRoom]);
   const accountHash = await bcrypt.hash(credentials.password, 4);
   await pool.query(`INSERT INTO identity.users(id,email,password_hash,full_name,role)
     VALUES ($1,'customer@example.test',$4,'Commerce Customer','USER'),
     ($2,'staff@example.test',$4,'Commerce Staff','ADMIN'),
     ($3,'other@example.test',$4,'Commerce Other','USER'),
     ($5,'tier@example.test',$4,'Tier Customer','USER'),
-    ($6,'refund@example.test',$4,'Refund Customer','USER')`, [customer, staff, other, accountHash,tierCustomer,refundCustomer]);
+    ($6,'refund@example.test',$4,'Refund Customer','USER'),
+    ($7,'invoice@example.test',$4,'Invoice Customer','USER')`, [customer, staff, other, accountHash,tierCustomer,refundCustomer,invoiceCustomer]);
   await seedCatalog(pool, cleanEnv, clean.target);
   const managed = randomUUID();
   await seedOrder(pool, managed, bookings.pgManagement, fixtureCatalog, 'Management fixture', 120000);
   await writeFile(join(temp, 'commerce-browser-fixture.json'),
-    JSON.stringify({ credentials, bookings, modes, customer, staff, other, tierCustomer, refundCustomer, fixtureCatalog, cleanEnv: {
+    JSON.stringify({ credentials, bookings, modes, customer, staff, other, tierCustomer, refundCustomer, invoiceCustomer, invoiceRoom, fixtureCatalog, cleanEnv: {
       IDENTITY_DATABASE_URL: clean.url, BOOKING_DATABASE_URL: clean.url, NOTIFICATION_DATABASE_URL: clean.url,
       PAYMENT_MOCK_LAB_TARGET: clean.target
     } }), { mode: 0o600 });
@@ -476,6 +482,15 @@ try {
   await verifyLoyalty({ pool, app:real, request, token, staff, seedRoom, seedBooking, fixtureCatalog });
   await verifyTiers({pool,app:real,request,token,staff,seedRoom,seedBooking,seedOrder,fixtureCatalog});
   await verifyRefunds({pool,app:real,request,token,staff,other,seedRoom,seedBooking,fixtureCatalog});
+  await verifyInvoices({pool,app:real,request,token,staff,other,seedRoom,seedBooking});
+  await verifyInvoiceUpgrade({
+    old, pool, oldApp:createApp({pool:old,config:loadConfig(demo)}), request, token, staff, customer, ledger, migrations,
+    migrateBoth: async () => [
+      await migrate('booking-service',upgradeEnv),
+      await migrate('booking-service',cleanEnv),
+      await migrate('booking-service',upgradeEnv),
+    ],
+  });
 } finally {
   await Promise.all([pool.end(), old.end()]);
 }

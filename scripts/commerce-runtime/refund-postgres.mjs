@@ -225,8 +225,9 @@ export async function verifyRefunds({ pool, app, request, token, staff, other, s
 
 export async function verifyRefundUpgrade({ old, pool, customer, seedRoom, seedBooking, migrateBoth, ledger, migrations }) {
   await runCase(['010/TC-06'],'012 clean, upgrade 011 with real EARN and unchanged tier and billing, and safe rerun',async () => {
-    const existing = await migrations('booking-service');
-    assert.deepEqual(await ledger(pool,'booking'),existing);
+    const available = await migrations('booking-service');
+    const existing = available.slice(0,12);
+    assert.deepEqual(await ledger(pool,'booking'),available);
     assert.deepEqual(await ledger(old,'booking'),existing.slice(0,11));
     const room = randomUUID(), booking = randomUUID();
     await seedRoom(old,room);
