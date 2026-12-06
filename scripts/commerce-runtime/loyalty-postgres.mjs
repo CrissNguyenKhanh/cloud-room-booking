@@ -4,11 +4,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { BookingRepository } from '../../services/booking-service/src/repositories/booking-repository.js';
 import { MembershipRepository } from '../../services/booking-service/src/modules/commerce/membership-repository.js';
 import { PaymentService } from '../../services/booking-service/src/services/payment-service.js';
+import { MockPaymentProvider } from '../../services/booking-service/src/services/payment-provider.js';
 import { runCase } from './support.mjs';
 
 export async function verifyLoyalty({pool, app, request, token, staff, seedRoom, seedBooking, fixtureCatalog}) {
   const repository = new BookingRepository(pool), memberships = new MembershipRepository(pool);
-  const service = new PaymentService(repository);
+  const service = new PaymentService(repository, new MockPaymentProvider());
   const success = {success:true,transactionId:'MOCK-LOYALTY-LAB'};
   const failed = {success:false,failureReason:'CI payment declined'};
   const endpoint = '/api/v1/membership/me/loyalty';
