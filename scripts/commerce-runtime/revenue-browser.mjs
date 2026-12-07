@@ -5,7 +5,7 @@ import { runCase, evidence } from './support.mjs';
 import { revenuePath, revenueRange, emptyRevenueRange, preciseRevenueRange } from './revenue-fixture.mjs';
 
 export async function verifyRevenueBrowser({ browser, login, primary, sql, pageWidth }) {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 850 }, acceptDownloads: true });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 850 }, acceptDownloads: true, locale: 'vi-VN' });
   page.setDefaultTimeout(10000);
   const money = (amount) => new Intl.NumberFormat('vi-VN', { style:'currency', currency:'VND' }).format(BigInt(amount));
   const response = () => page.waitForResponse((res) => new URL(res.url()).pathname === revenuePath
@@ -110,8 +110,16 @@ export async function verifyRevenueBrowser({ browser, login, primary, sql, pageW
       assert.equal(filtered.name, 'cloudstay-thuc-thu-mock-2002-01-01-to-2002-01-04.csv');
       assert.match(filtered.text, /"2002-01-03","2002-01-04",0,1200000,-1200000,0,1,0/u);
       assert.doesNotMatch(filtered.text, /email|idempotency|provider_transaction|9007199254740995/u);
-      assert.ok(await table.evaluate((element) => element.parentElement.scrollWidth > element.parentElement.clientWidth));
+      const scrollArea = page.getByRole('region', { name:'Bảng đối chiếu theo kỳ' });
+      assert.ok(await scrollArea.evaluate((element) => element.scrollWidth > element.clientWidth));
+      await page.getByText('Cuộn bảng để xem thực thu và số giao dịch.').waitFor();
       await page.screenshot({path:join(evidence,'revenue-mobile.png'),fullPage:true});
+      await scrollArea.evaluate((element) => {
+        const net = element.querySelector('thead th:nth-child(4)');
+        element.scrollLeft += net.getBoundingClientRect().right - element.getBoundingClientRect().right + 2;
+      });
+      assert.ok(await scrollArea.evaluate((element) => element.scrollLeft > 0));
+      await checkBucket('03/01', '-1200000');
     });
   } finally {
     await page.close();
