@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { configFor, evidence, Pool, record, requireDisposableRunner, root, runCase, temp } from './support.mjs';
 
+import { verifyIntegrationBrowser } from './integration-browser.mjs';
 import { verifyRevenueBrowser } from './revenue-browser.mjs';
 import { verifyPromotionBrowser } from './promotion-browser.mjs';
 import { verifyInvoiceBrowser } from './invoice-browser.mjs';
@@ -529,6 +530,9 @@ try {
   await verifyInvoiceBrowser({browser,manager,login,primary,backend,sql,invoiceCustomer,invoiceRoom,payButton,present,pageWidth});
   await verifyPromotionBrowser({browser,manager,login,primary,backend,sql,promotionCustomer,promotionRoom,payButton,present,pageWidth});
   await verifyRevenueBrowser({ browser, login, primary, sql, pageWidth });
+  if (process.env.COMMERCE_TRACK === 'candidate') {
+    await verifyIntegrationBrowser({ browser, login, primary, backend, sql, credentials, pageWidth });
+  }
 } finally {
   await browser?.close();
   for (const child of services) child.kill();

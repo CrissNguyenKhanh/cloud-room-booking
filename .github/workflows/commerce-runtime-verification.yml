@@ -22,10 +22,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
-      FE_SHA: 5ea463084ed0548664aa61ca60da4cfd30587769
-      BE_REVENUE_SOURCE: ceec4cced5911d2677c2a147122dca51e9389aaa
+      FE_SHA: 1fa3117c958f503ad0c5cbf74b82805337e0fe24
+      BE_REVENUE_SOURCE: 2f29c2a5d0817ff4a773f7111c9ef8978721c375
       BE_CHECKPOINT: d230d52b2e4c92b1dd3c657506505dc54b156106
-      COMMERCE_TRACK: standalone
+      COMMERCE_TRACK: candidate
       NODE_ENV: test
       PGHOST: 127.0.0.1
       PGPORT: '55433'
@@ -56,7 +56,12 @@ jobs:
       - name: Prepare isolated tools
         run: |
           git merge-base --is-ancestor "$BE_CHECKPOINT" HEAD
-          test "$(git rev-parse HEAD:services/booking-service)" = "$(git rev-parse "$BE_REVENUE_SOURCE:services/booking-service")"
+          git merge-base --is-ancestor ceec4cced5911d2677c2a147122dca51e9389aaa "$BE_REVENUE_SOURCE"
+          git merge-base --is-ancestor ad547e6d26e602120cb97d99b0c26deeafa26037 "$BE_REVENUE_SOURCE"
+          git merge-base --is-ancestor 61d47204540456a1e14285854295b823873c2af7 "$BE_REVENUE_SOURCE"
+          git restore --source "$BE_REVENUE_SOURCE" --staged --worktree -- services
+          source_tree=$(git write-tree)
+          test "$(git rev-parse "$source_tree:services")" = "$(git rev-parse "$BE_REVENUE_SOURCE:services")"
           echo "::add-mask::$PGPASSWORD"
           mkdir -p runtime-evidence
           for service in identity-service booking-service notification-service; do
@@ -121,9 +126,33 @@ jobs:
           path: |
             runtime-evidence/runtime-matrix.md
             runtime-evidence/revenue-explain.txt
+            runtime-evidence/integration-manager.png
+            runtime-evidence/integration-reception.png
+            runtime-evidence/promo-checkout-mobile.png
+            runtime-evidence/promo-billing.png
+            runtime-evidence/promo-invoice.png
             runtime-evidence/revenue-desktop.png
             runtime-evidence/revenue-mobile.png
             runtime-evidence/revenue-filters.png
             runtime-evidence/revenue-reconciliation.png
           retention-days: 30
           if-no-files-found: error
+
+  candidate-docker:
+    if: github.ref == 'refs/heads/test/commerce-runtime-verification'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    env:
+      BE_CANDIDATE_SHA: 2f29c2a5d0817ff4a773f7111c9ef8978721c375
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Load exact candidate Docker context
+        run: |
+          git restore --source "$BE_CANDIDATE_SHA" --staged --worktree -- services compose.yaml infra/postgres/init
+          source_tree=$(git write-tree)
+          test "$(git rev-parse "$source_tree:services")" = "$(git rev-parse "$BE_CANDIDATE_SHA:services")"
+      - name: Build and smoke three candidate images with isolated Compose
+        run: bash scripts/commerce-runtime/docker-smoke.sh

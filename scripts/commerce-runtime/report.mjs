@@ -7,6 +7,7 @@ const inventory = {
   H12: [10,15,16,17,18,19,20,22],
   '003': [16,17,18,19], '004': [13,14,15,16], '005': [9,10,11,12], '006': [1,2,3,4,5,6,7,8], '007': [1,2,3,4,5,6,7,8,9], '008': [1,2,3,4,5,6,7,8,9,10,11], '009': [1,2,3,4,5,6], '010': [1,2,3,4,5,6,7], '011': [1,2,3,4,5,6,7], '012': [1,2,3,4,5,6,7], '013': [1,2,3,4,5,6,7,8]
 };
+if (process.env.COMMERCE_TRACK === 'candidate') inventory['014'] = [1,2,3,4,5];
 const ids = Object.entries(inventory).flatMap(([milestone, tests]) =>
   tests.map((test) => `${milestone}/TC-${String(test).padStart(2,'0')}`));
 const env = process.env;
@@ -84,7 +85,7 @@ const entries = ids.map((id) => {
   status[item.status] += 1;
   return item;
 });
-const text = `# Commerce runtime evidence\n\nBE: ${env.GITHUB_SHA ?? 'local'} · FE: ${env.FE_SHA ?? 'unavailable'} · BE source: ${env.BE_REVENUE_SOURCE ?? 'unavailable'}\n\nRun: ${workflow}\n\n`
+const text = `# Commerce runtime evidence\n\nTrack: ${env.COMMERCE_TRACK ?? 'standalone'}\n\nBE: ${env.GITHUB_SHA ?? 'local'} · FE: ${env.FE_SHA ?? 'unavailable'} · BE source: ${env.BE_REVENUE_SOURCE ?? 'unavailable'}\n\nRun: ${workflow}\n\n`
   + Object.entries(status).map(([key, value]) => `- ${key}: ${value}`).join('\n')
   + '\n\n| Case | Status | Evidence test |\n| --- | --- | --- |\n'
   + entries.map((row) => `| ${row.id} | ${row.status} | ${row.label} |`).join('\n') + '\n';

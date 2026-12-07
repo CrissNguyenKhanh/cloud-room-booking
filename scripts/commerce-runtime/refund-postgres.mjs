@@ -84,13 +84,23 @@ export async function verifyRefunds({ pool, app, request, token, staff, other, s
       assert.equal((await record(fixture)).refunds,0);
     }
     const stays = await prepare(user);
-    await pool.query('CREATE TABLE booking.stays (booking_id uuid NOT NULL, status text NOT NULL)');
+    const candidate = process.env.COMMERCE_TRACK === 'candidate';
+    if (!candidate) await pool.query('CREATE TABLE booking.stays (booking_id uuid NOT NULL, status text NOT NULL)');
     try {
       for (const status of ['CHECKED_IN','CHECKED_OUT']) {
-        await pool.query('INSERT INTO booking.stays (booking_id,status) VALUES ($1,$2)',[stays.booking,status]);
+        if (candidate) {
+          await pool.query(`INSERT INTO booking.stays(booking_id,room_id,status,checked_in_by,checked_out_at)
+            SELECT id,room_id,$2,$3,CASE WHEN $2='CHECKED_OUT' THEN now() END FROM booking.bookings WHERE id=$1`,
+          [stays.booking, status, staff]);
+        } else {
+          await pool.query('INSERT INTO booking.stays (booking_id,status) VALUES ($1,$2)', [stays.booking,status]);
+        }
         await refund(stays.payment,randomUUID()).expect(409);
       }
-    } finally { await pool.query('DROP TABLE booking.stays'); }
+    } finally {
+      if (candidate) await pool.query('DELETE FROM booking.stays WHERE booking_id=$1', [stays.booking]);
+      else await pool.query('DROP TABLE booking.stays');
+    }
 
     const order = await prepare(user);
     const tx = await pool.connect();

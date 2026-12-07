@@ -13,6 +13,7 @@ import { ServiceOrderService } from '../../services/booking-service/src/modules/
 import { ServiceOrderManagementRepository } from '../../services/booking-service/src/modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from '../../services/booking-service/src/modules/commerce/service-order-management-service.js';
 import { seedCatalogFixtures, assertCatalogFixtureConfig } from '../../services/booking-service/scripts/seed-service-catalog-fixtures.js';
+import { verifyIntegratedMigration, verifyIntegratedStayBoundary } from './integration-postgres.mjs';
 import { verifyRevenuePostgres } from './revenue-postgres.mjs';
 import { verifyPromotions, verifyPromotionUpgrade } from './promotion-postgres.mjs';
 import { verifyInvoices, verifyInvoiceUpgrade } from './invoice-postgres.mjs';
@@ -24,6 +25,7 @@ import { verifyBilling } from './billing-postgres.mjs';
 import { supplemental } from './supplemental.mjs';
 
 requireDisposableRunner();
+const integrated = process.env.COMMERCE_TRACK === 'candidate';
 const exec = promisify(execFile);
 const bookingRoot = join(root, 'services', 'booking-service');
 const schemas = ['identity', 'booking', 'notification'];
@@ -93,19 +95,24 @@ async function migrate(service, env) {
   return nodeFile(`services/${service}/scripts/migrate.js`, env);
 }
 
-async function migrateBookingThrough(version = 9) {
-  const staged = await mkdtemp(join(temp, 'commerce-booking-prefix-'));
+function migrateBookingThrough(version = 9) {
+  return migrateThrough('booking-service', version, upgradeEnv);
+}
+
+async function migrateThrough(service, version, env) {
+  const serviceRoot = join(root, 'services', service);
+  const staged = await mkdtemp(join(temp, 'commerce-migration-prefix-'));
   await mkdir(join(staged, 'scripts'));
   await mkdir(join(staged, 'src'));
   await mkdir(join(staged, 'db/migrations'), { recursive:true });
-  await copyFile(join(bookingRoot, 'package.json'), join(staged, 'package.json'));
-  await copyFile(join(bookingRoot, 'scripts/migrate.js'), join(staged, 'scripts/migrate.js'));
-  await cp(join(bookingRoot, 'src/config'), join(staged, 'src/config'), { recursive:true });
-  await symlink(join(bookingRoot, 'node_modules'), join(staged, 'node_modules'), 'dir');
-  for (const file of (await migrations('booking-service')).slice(0,version)) {
-    await copyFile(join(bookingRoot, 'db/migrations', file), join(staged, 'db/migrations', file));
+  await copyFile(join(serviceRoot, 'package.json'), join(staged, 'package.json'));
+  await copyFile(join(serviceRoot, 'scripts/migrate.js'), join(staged, 'scripts/migrate.js'));
+  await cp(join(serviceRoot, 'src/config'), join(staged, 'src/config'), { recursive:true });
+  await symlink(join(serviceRoot, 'node_modules'), join(staged, 'node_modules'), 'dir');
+  for (const file of (await migrations(service)).slice(0,version)) {
+    await copyFile(join(serviceRoot, 'db/migrations', file), join(staged, 'db/migrations', file));
   }
-  return nodeFile(join(staged, 'scripts/migrate.js'), upgradeEnv);
+  return nodeFile(join(staged, 'scripts/migrate.js'), env);
 }
 
 async function migratePrefix(client, through) {
@@ -370,14 +377,15 @@ try {
   await seedRoom(pool,promotionRoom);
   await pool.query('UPDATE booking.rooms SET price_per_night=1000000 WHERE id=$1',[promotionRoom]);
   const accountHash = await bcrypt.hash(credentials.password, 4);
+  const customerRole = integrated ? 'CUSTOMER' : 'USER';
   await pool.query(`INSERT INTO identity.users(id,email,password_hash,full_name,role)
-    VALUES ($1,'customer@example.test',$4,'Commerce Customer','USER'),
+    VALUES ($1,'customer@example.test',$4,'Commerce Customer',$9),
     ($2,'staff@example.test',$4,'Commerce Staff','ADMIN'),
-    ($3,'other@example.test',$4,'Commerce Other','USER'),
-    ($5,'tier@example.test',$4,'Tier Customer','USER'),
-    ($6,'refund@example.test',$4,'Refund Customer','USER'),
-    ($7,'invoice@example.test',$4,'Invoice Customer','USER'),
-    ($8,'promotion@example.test',$4,'Promotion Customer','USER')`, [customer, staff, other, accountHash,tierCustomer,refundCustomer,invoiceCustomer,promotionCustomer]);
+    ($3,'other@example.test',$4,'Commerce Other',$9),
+    ($5,'tier@example.test',$4,'Tier Customer',$9),
+    ($6,'refund@example.test',$4,'Refund Customer',$9),
+    ($7,'invoice@example.test',$4,'Invoice Customer',$9),
+    ($8,'promotion@example.test',$4,'Promotion Customer',$9)`, [customer, staff, other, accountHash,tierCustomer,refundCustomer,invoiceCustomer,promotionCustomer,customerRole]);
   await seedCatalog(pool, cleanEnv, clean.target);
   const managed = randomUUID();
   await seedOrder(pool, managed, bookings.pgManagement, fixtureCatalog, 'Management fixture', 120000);
@@ -505,12 +513,16 @@ try {
   await verifyPromotionUpgrade({
     old,pool,oldApp:oldPromotionApp,request,token,customer,ledger,migrations,
     migrateBoth:async()=>[
-      await migrate('booking-service',upgradeEnv),
+      await migrateBookingThrough(14),
       await migrate('booking-service',cleanEnv),
-      await migrate('booking-service',upgradeEnv),
+      await migrateBookingThrough(14),
     ],
   });
   await verifyRevenuePostgres({ pool, app: real, config: loadConfig(demo), request, token, staff, seedRoom, fixtureCatalog });
+  if (integrated) {
+    await verifyIntegratedMigration({ pool, old, cleanEnv, upgradeEnv, migrate, migrateThrough, ledger, migrations, seedRoom, seedBooking });
+    await verifyIntegratedStayBoundary({ pool, app: real, request, token, staff, seedRoom, seedBooking, fixtureCatalog });
+  }
 } finally {
   await Promise.all([pool.end(), old.end()]);
 }

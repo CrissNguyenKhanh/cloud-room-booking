@@ -24,7 +24,7 @@ export function requireDisposableRunner() {
 
 export function configFor(database) {
   requireDisposableRunner();
-  assert.ok(['commerce_clean', 'commerce_upgrade'].includes(database));
+  assert.ok(['commerce_clean', 'commerce_upgrade', 'commerce_platform_upgrade'].includes(database));
   const target = `postgresql://${env.PGUSER}@127.0.0.1:${env.PGPORT}/${database}`;
   const url = new URL(target);
   url.password = env.PGPASSWORD;
