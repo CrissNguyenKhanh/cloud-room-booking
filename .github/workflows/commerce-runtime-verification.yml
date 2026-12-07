@@ -22,9 +22,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
-      FE_SHA: fa2242b878918205e810ec89aca692f61caf825c
-      BE_REVENUE_SOURCE: 68d7cb5aa2f08b6635cfbf837f2705c4bef6848a
+      FE_SHA: 5ea463084ed0548664aa61ca60da4cfd30587769
+      BE_REVENUE_SOURCE: ceec4cced5911d2677c2a147122dca51e9389aaa
       BE_CHECKPOINT: d230d52b2e4c92b1dd3c657506505dc54b156106
+      COMMERCE_TRACK: standalone
       NODE_ENV: test
       PGHOST: 127.0.0.1
       PGPORT: '55433'
