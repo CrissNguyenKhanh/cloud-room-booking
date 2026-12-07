@@ -227,6 +227,9 @@ test('creating housekeeping tasks enforces manager RBAC, validates input, checks
   const missingRoom = await request(appFor(makePool(false))).post('/api/v1/operations/housekeeping/tasks')
     .set('Authorization', `Bearer ${token('ADMIN')}`).send({ roomId, taskType: 'STAY_OVER' });
   assert.equal(missingRoom.status, 404); assert.equal(missingRoom.body.error.code, 'ROOM_NOT_FOUND');
+  const whitespaceAssignee = await request(app).post('/api/v1/operations/housekeeping/tasks')
+    .set('Authorization', `Bearer ${token('MANAGER')}`).send({ roomId, assignedTo: '   ' });
+  assert.equal(whitespaceAssignee.status, 400);
   const created = await request(app).post('/api/v1/operations/housekeeping/tasks')
     .set('Authorization', `Bearer ${token('MANAGER')}`).send({ roomId, assignedTo: '', notes: null });
   assert.equal(created.status, 201); assert.equal(created.body.data.status, 'PENDING');
@@ -235,11 +238,15 @@ test('creating housekeeping tasks enforces manager RBAC, validates input, checks
 });
 
 test('assigning housekeeping tasks enforces manager RBAC and handles open and closed tasks transactionally', async () => {
+  const assignmentValues = [];
   const makePool = (status = 'PENDING') => ({ query: async () => ({ rows: [] }), connect: async () => ({
-    query: async (sql) => {
+    query: async (sql, values = []) => {
       if (sql.includes('SELECT id, status FROM booking.housekeeping_tasks')) return { rows: [{ id: taskId, status }] };
-      if (sql.includes('UPDATE booking.housekeeping_tasks SET')) return { rows: [{ id: taskId, room_id: roomId,
-        assigned_to: null, task_type: 'STAY_OVER', priority: 'HIGH', status, notes: '', due_at: null }] };
+      if (sql.includes('UPDATE booking.housekeeping_tasks SET')) {
+        assignmentValues.push(values);
+        return { rows: [{ id: taskId, room_id: roomId, assigned_to: values[2], task_type: 'STAY_OVER',
+          priority: values[3] ? values[4] : 'HIGH', status, notes: '', due_at: null }] };
+      }
       if (sql.includes('FROM booking.rooms WHERE id')) return { rows: [{ room_number: '101', room_name: 'Garden', floor: 1 }] };
       return { rows: [] };
     }, release() {},
@@ -253,15 +260,25 @@ test('assigning housekeeping tasks enforces manager RBAC and handles open and cl
   const badId = await request(managerApp).patch('/api/v1/operations/housekeeping/tasks/not-a-uuid/assign')
     .set('Authorization', `Bearer ${token('MANAGER')}`).send({ assignedTo: userId });
   assert.equal(badId.status, 400);
+  for (const assignedTo of ['', '   ']) {
+    const blankAssignee = await request(managerApp).patch(`/api/v1/operations/housekeeping/tasks/${taskId}/assign`)
+      .set('Authorization', `Bearer ${token('MANAGER')}`).send({ assignedTo });
+    assert.equal(blankAssignee.status, 400);
+  }
   for (const status of ['COMPLETED', 'CANCELLED']) {
     const closed = await request(appFor(makePool(status))).patch(`/api/v1/operations/housekeeping/tasks/${taskId}/assign`)
       .set('Authorization', `Bearer ${token('ADMIN')}`).send({ assignedTo: userId });
     assert.equal(closed.status, 409); assert.equal(closed.body.error.code, 'TASK_CLOSED');
   }
   const assigned = await request(managerApp).patch(`/api/v1/operations/housekeeping/tasks/${taskId}/assign`)
-    .set('Authorization', `Bearer ${token('MANAGER')}`).send({ assignedTo: '', priority: 'HIGH' });
+    .set('Authorization', `Bearer ${token('MANAGER')}`).send({ assignedTo: userId, priority: 'HIGH' });
   assert.equal(assigned.status, 200); assert.equal(assigned.body.data.room_number, '101');
   assert.equal(assigned.body.data.priority, 'HIGH');
+  assert.deepEqual(assignmentValues.at(-1), [taskId, true, userId, true, 'HIGH', false, null, false, null]);
+  const unassigned = await request(managerApp).patch(`/api/v1/operations/housekeeping/tasks/${taskId}/assign`)
+    .set('Authorization', `Bearer ${token('MANAGER')}`).send({ assignedTo: null });
+  assert.equal(unassigned.status, 200); assert.equal(unassigned.body.data.assigned_to, null);
+  assert.deepEqual(assignmentValues.at(-1), [taskId, true, null, false, null, false, null, false, null]);
 });
 
 test('housekeeping task list accepts assignee, type, priority and room filters without guest data', async () => {

@@ -96,6 +96,25 @@ export class BookingRepository {
     return this.getBookingView(db, rows[0].id);
   }
 
+  async getRoomReadiness(db, roomId) {
+    const { rows } = await db.query(`SELECT housekeeping_status, maintenance_status
+      FROM booking.room_operation_statuses WHERE room_id = $1 FOR UPDATE`, [roomId]);
+    return rows[0] || null;
+  }
+
+  async createWalkInStay(db, bookingId, roomId, userId, notes) {
+    const { rows } = await db.query(`INSERT INTO booking.stays
+      (booking_id, room_id, status, checked_in_at, checked_in_by, notes)
+      VALUES ($1, $2, 'CHECKED_IN', now(), $3, $4) RETURNING *`, [bookingId, roomId, userId, notes ?? '']);
+    return rows[0];
+  }
+
+  async findStayForBooking(db, bookingId) {
+    const { rows } = await db.query(`SELECT * FROM booking.stays WHERE booking_id = $1
+      ORDER BY created_at DESC LIMIT 1`, [bookingId]);
+    return rows[0] || null;
+  }
+
   async getBookingView(db, id) {
     const { rows } = await db.query(`SELECT ${BOOKING_COLUMNS} ${BOOKING_FROM} WHERE b.id = $1`, [id]);
     return rows[0] || null;

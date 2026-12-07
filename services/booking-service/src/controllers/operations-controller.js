@@ -16,11 +16,13 @@ const statusBody = z.object({ status: z.enum(['IN_PROGRESS', 'COMPLETED', 'CANCE
 const taskBody = z.object({
   roomId: z.uuid(), taskType: z.enum(['CHECKOUT_CLEAN', 'STAY_OVER', 'DEEP_CLEAN', 'INSPECTION']).default('STAY_OVER'),
   priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).default('NORMAL'),
-  assignedTo: z.string().trim().max(200).nullable().optional(),
+  // Empty string remains a create-form shorthand for unassigned; whitespace-only input is invalid.
+  assignedTo: z.string().max(200).refine((value) => value === '' || value.trim().length > 0)
+    .transform((value) => value.trim()).nullable().optional(),
   dueAt: z.iso.datetime({ offset: true }).nullable().optional(), notes: z.string().max(2000).nullable().optional(),
 }).strict();
 const assignBody = z.object({
-  assignedTo: z.string().trim().max(200).nullable().optional(),
+  assignedTo: z.string().trim().min(1).max(200).nullable().optional(),
   priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).optional(),
   dueAt: z.iso.datetime({ offset: true }).nullable().optional(), notes: z.string().max(2000).nullable().optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, 'Cần ít nhất một trường để cập nhật');
@@ -56,6 +58,9 @@ const checkInBody = z.object({
 const checkOutBody = z.object({ notes: z.string().max(2000).optional() }).strict();
 const staysQuery = z.object({ status: z.enum(['CHECKED_IN', 'CHECKED_OUT', 'ALL']).default('CHECKED_IN'),
   search: z.string().trim().max(100).optional(), floor: z.coerce.number().int().min(-10).max(200).optional() }).strict();
+const walkInBody = z.object({ roomId: z.uuid(), checkInDate: z.iso.date(), checkOutDate: z.iso.date(),
+  guests: z.number().int().min(1).max(20), notes: z.string().max(2000).optional(), checkInNow: z.boolean().default(false) }).strict();
+const transferBody = z.object({ targetRoomId: z.uuid(), reason: z.string().trim().min(1).max(2000) }).strict();
 
 export function createOperationsController({ service }) {
   return {
@@ -126,6 +131,19 @@ export function createOperationsController({ service }) {
     operationsStays: async (req, res) => {
       const query = staysQuery.parse(req.query);
       res.json({ data: await service.getOperationsStays(query) });
+    },
+    createWalkInBooking: async (req, res) => {
+      const input = walkInBody.parse(req.body);
+      const result = await service.createWalkInBooking({ room_id: input.roomId,
+        check_in_date: input.checkInDate, check_out_date: input.checkOutDate, guests: input.guests,
+        notes: input.notes, check_in_now: input.checkInNow }, req.user, req.get('Idempotency-Key'));
+      const { eventId: _eventId, stay, ...data } = result;
+      res.status(201).json({ data: { ...data, ...(stay ? { stay } : {}) } });
+    },
+    transferStayRoom: async (req, res) => {
+      const stayId = z.uuid().parse(req.params.stayId);
+      const input = transferBody.parse(req.body);
+      res.json({ data: await service.transferStayRoom({ stayId, targetRoomId: input.targetRoomId, reason: input.reason }, req.user) });
     },
   };
 }

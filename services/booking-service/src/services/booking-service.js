@@ -142,6 +142,54 @@ export class BookingService {
     }
   }
 
+  async createWalkIn(user, payload, idempotencyKey) {
+    const requestHash = bookingRequestHash(payload);
+    try {
+      return await this.repository.transaction(async (db) => {
+        if (idempotencyKey) {
+          const existing = await this.repository.findIdempotent(db, user.id, idempotencyKey, true);
+          if (existing) {
+            if (existing.request_hash !== requestHash) throw new ApiError(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key đã được dùng với nội dung khác');
+            return { booking: withoutHash(existing), stay: payload.check_in_now ? await this.repository.findStayForBooking(db, existing.id) : null, replayed: true, eventId: null };
+          }
+        }
+        const room = await this.repository.findActiveRoom(db, payload.room_id);
+        if (!room) throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng đang hoạt động');
+        if (payload.guests > room.capacity) throw new ApiError(400, 'GUESTS_EXCEED_CAPACITY', 'Số khách vượt quá sức chứa của phòng');
+        const nights = nightsBetween(payload.check_in_date, payload.check_out_date);
+        const booking = await this.repository.insertBooking(db, {
+          roomId: payload.room_id, userId: user.id, checkInDate: payload.check_in_date, checkOutDate: payload.check_out_date,
+          guests: payload.guests, nights, pricePerNight: room.price_per_night, totalPrice: room.price_per_night * nights,
+          bookingCode: `BK-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`,
+          idempotencyKey: idempotencyKey ?? null, requestHash,
+        });
+        const event = await this.repository.insertOutbox(db, { eventType: 'BOOKING_CREATED', aggregateId: booking.id,
+          userId: user.id, payload: { booking_id: booking.id, booking_code: booking.booking_code, room_id: booking.room_id,
+            room_name: booking.room_name, check_in_date: booking.check_in_date, check_out_date: booking.check_out_date,
+            guests: booking.guests, nights: booking.nights, total_price: booking.total_price } });
+        let stay = null;
+        if (payload.check_in_now) {
+          const readiness = await this.repository.getRoomReadiness(db, room.id);
+          if (readiness?.maintenance_status === 'IN_PROGRESS' || !['CLEAN', 'INSPECTED'].includes(readiness?.housekeeping_status)) {
+            throw new ApiError(409, 'ROOM_NOT_READY', 'Phòng chưa sẵn sàng để check-in');
+          }
+          stay = await this.repository.createWalkInStay(db, booking.id, room.id, user.id, payload.notes);
+        }
+        return { booking, stay, replayed: false, eventId: event.event_id };
+      });
+    } catch (error) {
+      if (error.code === '23P01') throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Phòng đã được đặt trong khoảng thời gian này');
+      if (error.code === '23505' && idempotencyKey) {
+        const existing = await this.repository.findIdempotent(this.repository.pool, user.id, idempotencyKey, false);
+        if (existing?.request_hash === requestHash) return { booking: withoutHash(existing),
+          stay: payload.check_in_now ? await this.repository.findStayForBooking(this.repository.pool, existing.id) : null,
+          replayed: true, eventId: null };
+        if (existing) throw new ApiError(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key đã được dùng với nội dung khác');
+      }
+      throw error;
+    }
+  }
+
   async listMine(userId, query) {
     const { bookings, total } = await this.repository.listMine(userId, { ...query, today: todayInVietnam(this.clock()) });
     return { data: bookings, meta: { page: query.page, limit: query.limit, total } };

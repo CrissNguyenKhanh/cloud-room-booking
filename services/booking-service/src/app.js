@@ -29,7 +29,7 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   const bookingService = new BookingService(repository, identityClient);
   const controller = createBookingController({ bookingService, repository, dispatcher: activeDispatcher });
   const mediaController = createMediaController({ mediaService: new MediaService(repository, mediaStorage, config), config });
-  const operationsController = createOperationsController({ service: new OperationsService(new OperationsRepository(pool)) });
+  const operationsController = createOperationsController({ service: new OperationsService(new OperationsRepository(pool), bookingService) });
   app.use(createRoutes({ controller, mediaController, operationsController, pool, config }));
   app.use(notFound);
   app.use(errorHandler(config));

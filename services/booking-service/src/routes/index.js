@@ -47,6 +47,8 @@ export function createRoutes({ controller, mediaController, operationsController
   router.post('/api/v1/operations/check-in', ...receptionRoles, asyncHandler(operationsController.checkInStay));
   router.post('/api/v1/operations/stays/:stayId/check-out', ...receptionRoles, asyncHandler(operationsController.checkOutStay));
   router.get('/api/v1/operations/stays', ...receptionRoles, asyncHandler(operationsController.operationsStays));
+  router.post('/api/v1/operations/walk-in-bookings', ...receptionRoles, asyncHandler(operationsController.createWalkInBooking));
+  router.post('/api/v1/operations/stays/:stayId/transfer', ...receptionRoles, asyncHandler(operationsController.transferStayRoom));
 
   // ----- Admin: quản lý phòng -----
   router.post('/api/v1/admin/rooms', ...admin, asyncHandler(controller.createRoom));

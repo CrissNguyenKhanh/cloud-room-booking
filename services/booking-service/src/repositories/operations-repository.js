@@ -187,6 +187,49 @@ export class OperationsRepository {
     });
   }
 
+  async transferStayRoom({ stayId, targetRoomId, reason, userId }) {
+    try {
+      return await this.transaction(async (db) => {
+        const { rows } = await db.query(`SELECT s.*, b.id AS booking_id, b.guests, b.room_id AS booking_room_id
+          FROM booking.stays s JOIN booking.bookings b ON b.id = s.booking_id
+          WHERE s.id = $1 FOR UPDATE OF s, b`, [stayId]);
+        const stay = rows[0];
+        if (!stay) return { outcome: 'STAY_NOT_FOUND' };
+        if (stay.status !== 'CHECKED_IN') return { outcome: 'STAY_NOT_CHECKED_IN' };
+        if (stay.room_id === targetRoomId) return { outcome: 'SAME_ROOM' };
+        const { rows: rooms } = await db.query(`SELECT id, active, capacity FROM booking.rooms WHERE id = $1 FOR UPDATE`, [targetRoomId]);
+        if (!rooms[0]) return { outcome: 'ROOM_NOT_FOUND' };
+        if (!rooms[0].active || rooms[0].capacity < stay.guests) return { outcome: 'ROOM_UNAVAILABLE' };
+        const readiness = await this.getRoomOperationReadiness(db, targetRoomId);
+        if (readiness?.maintenance_status === 'IN_PROGRESS' || !['CLEAN', 'INSPECTED'].includes(readiness?.housekeeping_status)) {
+          return { outcome: 'ROOM_UNAVAILABLE' };
+        }
+        await db.query(`UPDATE booking.bookings SET room_id = $2, updated_at = now() WHERE id = $1`, [stay.booking_id, targetRoomId]);
+        const { rows: updated } = await db.query(`UPDATE booking.stays SET room_id = $2,
+          notes = CASE WHEN COALESCE($3, '') = '' THEN notes ELSE concat_ws(E'\\n', NULLIF(notes, ''), 'Chuyển phòng: ' || $3) END,
+          updated_at = now() WHERE id = $1 RETURNING *`, [stayId, targetRoomId, reason ?? '']);
+        await db.query(`INSERT INTO booking.room_operation_statuses (room_id, housekeeping_status, updated_by, updated_at)
+          VALUES ($1, 'DIRTY', $2, now()) ON CONFLICT (room_id) DO UPDATE SET housekeeping_status = 'DIRTY',
+          updated_by = EXCLUDED.updated_by, updated_at = now()`, [stay.room_id, userId]);
+        const { rows: tasks } = await db.query(`INSERT INTO booking.housekeeping_tasks
+          (room_id, stay_id, task_type, priority, status, created_by)
+          VALUES ($1, $2, 'CHECKOUT_CLEAN', 'HIGH', 'PENDING', $3)
+          RETURNING id, room_id, stay_id, task_type, priority, status, created_by, created_at`, [stay.room_id, stayId, userId]);
+        return { outcome: 'OK', stay: updated[0], oldRoomId: stay.room_id, targetRoomId,
+          housekeepingTask: tasks[0] };
+      });
+    } catch (error) {
+      if (error.code === '23P01') return { outcome: 'ROOM_UNAVAILABLE' };
+      throw error;
+    }
+  }
+
+  async getRoomOperationReadiness(db, roomId) {
+    const { rows } = await db.query(`SELECT housekeeping_status, maintenance_status
+      FROM booking.room_operation_statuses WHERE room_id = $1 FOR UPDATE`, [roomId]);
+    return rows[0] || null;
+  }
+
   async getOperationsStays({ status, search, floor }) {
     const { rows } = await this.pool.query(`SELECT s.id AS stay_id, s.status, s.notes, s.checked_in_at,
       s.checked_out_at, b.id AS booking_id, b.booking_code, b.check_in_date, b.check_out_date, b.guests, b.total_price,

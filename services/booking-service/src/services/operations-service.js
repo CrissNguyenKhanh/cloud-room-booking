@@ -1,10 +1,30 @@
 import { ApiError } from '../utils/errors.js';
-import { todayInVietnam } from '../utils/stay.js';
+import { MAX_NIGHTS, nightsBetween, todayInVietnam } from '../utils/stay.js';
 
 const transitions = { PENDING: ['IN_PROGRESS', 'CANCELLED'], IN_PROGRESS: ['COMPLETED', 'CANCELLED'] };
 
 export class OperationsService {
-  constructor(repository) { this.repository = repository; }
+  constructor(repository, bookingService) { this.repository = repository; this.bookingService = bookingService; }
+  async createWalkInBooking(payload, user, idempotencyKey) {
+    if (payload.check_in_date < todayInVietnam()) throw new ApiError(400, 'VALIDATION_ERROR', 'Ngày nhận phòng không được ở quá khứ');
+    const nights = nightsBetween(payload.check_in_date, payload.check_out_date);
+    if (nights < 1 || nights > MAX_NIGHTS) throw new ApiError(400, 'VALIDATION_ERROR', `Khoảng lưu trú phải từ 1 đến ${MAX_NIGHTS} đêm`);
+    if (payload.check_in_now && payload.check_in_date !== todayInVietnam()) throw new ApiError(400, 'CHECK_IN_DATE_MUST_BE_TODAY', 'Check-in ngay chỉ áp dụng cho booking nhận phòng hôm nay');
+    const result = await this.bookingService.createWalkIn(user, payload, idempotencyKey);
+    return result;
+  }
+  async transferStayRoom(payload, user) {
+    const result = await this.repository.transferStayRoom({ ...payload, userId: user.id });
+    const errors = {
+      STAY_NOT_FOUND: [404, 'STAY_NOT_FOUND', 'Không tìm thấy kỳ lưu trú'],
+      STAY_NOT_CHECKED_IN: [409, 'STAY_NOT_CHECKED_IN', 'Kỳ lưu trú không ở trạng thái CHECKED_IN'],
+      SAME_ROOM: [400, 'SAME_ROOM', 'Phòng đích phải khác phòng hiện tại'],
+      ROOM_NOT_FOUND: [404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng đích'],
+      ROOM_UNAVAILABLE: [409, 'ROOM_UNAVAILABLE', 'Phòng đích không sẵn sàng hoặc bị trùng lịch'],
+    };
+    if (errors[result.outcome]) throw new ApiError(...errors[result.outcome]);
+    return result;
+  }
   getReceptionOverview(date = todayInVietnam()) { return this.repository.getReceptionOverview(date); }
   listHousekeepingTasks(filters) { return this.repository.listHousekeepingTasks(filters); }
   async createHousekeepingTask(payload, user) {
