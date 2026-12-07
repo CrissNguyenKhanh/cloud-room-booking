@@ -7,6 +7,13 @@ const code='SAVE-SILVER-CI';
 const date=(days)=>new Date(Date.now()+days*86400000).toISOString().slice(0,10);
 const clock=(minutes)=>new Date(Date.now()+minutes*60000).toISOString().slice(0,16);
 const exact=(name)=>({name,exact:true});
+async function capture(page,file) {
+  await page.evaluate(()=>{
+    document.activeElement?.blur();
+    window.scrollTo({top:0,behavior:'instant'});
+  });
+  await page.screenshot({path:join(evidence,file),fullPage:true});
+}
 
 export async function verifyPromotionBrowser({browser,manager,login,primary,backend,sql,promotionCustomer,promotionRoom,payButton,present,pageWidth}) {
   await runCase(['012/TC-05'],'real staff promotion/voucher, Silver checkout, ambiguous retry, discounted payment and invoice/refund trail',async ()=>{
@@ -56,7 +63,7 @@ export async function verifyPromotionBrowser({browser,manager,login,primary,back
       await dialog.getByLabel('Mã voucher',{exact:true}).fill(code);
       await dialog.getByRole('button',exact('Lưu voucher')).click();
       await manager.getByText('Đã lưu voucher.',{exact:true}).waitFor();
-      await manager.screenshot({path:join(evidence,'promo-staff.png'),fullPage:true});
+      await capture(manager,'promo-staff.png');
       for (const width of [360,1280]) {
         await manager.setViewportSize({width,height:850});
         assert.equal(await pageWidth(manager),true);
@@ -69,7 +76,7 @@ export async function verifyPromotionBrowser({browser,manager,login,primary,back
       await customer.goto(checkout(14));
       await apply(code);
       await customer.getByText('Hạng thành viên chưa đạt yêu cầu ưu đãi',{exact:true}).waitFor();
-      await customer.screenshot({path:join(evidence,'promo-membership.png'),fullPage:true});
+      await capture(customer,'promo-membership.png');
       await customer.goto(checkout(10));
       await consent();
       await confirm();
@@ -80,6 +87,8 @@ export async function verifyPromotionBrowser({browser,manager,login,primary,back
       await customer.getByRole('heading',exact('Hạng Silver')).waitFor();
 
       await customer.goto(checkout(14));
+      await currency('final',/1\.000\.000/);
+      await capture(customer,'promo-checkout-before-mobile.png');
       await apply('MISSING-CI');
       await customer.getByText('Mã voucher không hợp lệ hoặc đã tạm ngưng',{exact:true}).waitFor();
       await apply(code);
@@ -93,7 +102,7 @@ export async function verifyPromotionBrowser({browser,manager,login,primary,back
       await currency('final',/800\.000/);
       await customer.getByText(/Dự kiến 80 điểm/).waitFor();
       assert.equal(await pageWidth(customer),true);
-      await customer.screenshot({path:join(evidence,'promo-checkout-mobile.png'),fullPage:true});
+      await capture(customer,'promo-checkout-mobile.png');
       await customer.setViewportSize({width:1280,height:850});
       assert.equal(await pageWidth(customer),true);
 
@@ -152,11 +161,11 @@ export async function verifyPromotionBrowser({browser,manager,login,primary,back
       for(const [field,pattern] of [['room-original',/1\.000\.000/],['room-discount',/200\.000/],['room-booked',/800\.000/],['room-refunded',/800\.000/],['room-paid',/^0/]]) {
         await customer.locator(`[data-billing="${field}"]`).filter({hasText:pattern}).waitFor();
       }
-      await customer.screenshot({path:join(evidence,'promo-billing.png'),fullPage:true});
+      await capture(customer,'promo-billing.png');
       await customer.goto(primary+'/invoices/'+invoice.id);
       await customer.getByRole('heading',exact('Chứng từ tiền phòng')).waitFor();
       await customer.getByRole('region',exact('Đối chiếu hiện tại')).getByText('Thực thu',{exact:true}).waitFor();
-      await customer.screenshot({path:join(evidence,'promo-invoice.png'),fullPage:true});
+      await capture(customer,'promo-invoice.png');
 
       await customer.goto(membership);
       await customer.getByText('-80 điểm',{exact:true}).waitFor();

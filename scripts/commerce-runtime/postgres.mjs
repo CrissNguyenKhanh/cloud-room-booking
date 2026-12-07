@@ -500,7 +500,7 @@ try {
   const identityClient={assertActive:async()=>{}};
   const promotionApp=createApp({pool,config:loadConfig(demo),identityClient});
   const oldPromotionApp=createApp({pool:old,config:loadConfig(demo),identityClient});
-  await verifyPromotions({pool,app:promotionApp,request,token,staff,customer,seedRoom,seedBooking});
+  await verifyPromotions({pool,app:promotionApp,request,token,staff,customer:randomUUID(),seedRoom,seedBooking});
   await verifyPromotionUpgrade({
     old,pool,oldApp:oldPromotionApp,request,token,customer,ledger,migrations,
     migrateBoth:async()=>[

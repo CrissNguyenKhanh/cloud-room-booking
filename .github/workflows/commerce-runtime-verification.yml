@@ -120,6 +120,7 @@ jobs:
           path: |
             runtime-evidence/runtime-matrix.md
             runtime-evidence/promo-staff.png
+            runtime-evidence/promo-checkout-before-mobile.png
             runtime-evidence/promo-checkout-mobile.png
             runtime-evidence/promo-membership.png
             runtime-evidence/promo-billing.png
