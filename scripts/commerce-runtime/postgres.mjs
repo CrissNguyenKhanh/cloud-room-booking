@@ -13,6 +13,7 @@ import { ServiceOrderService } from '../../services/booking-service/src/modules/
 import { ServiceOrderManagementRepository } from '../../services/booking-service/src/modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from '../../services/booking-service/src/modules/commerce/service-order-management-service.js';
 import { seedCatalogFixtures, assertCatalogFixtureConfig } from '../../services/booking-service/scripts/seed-service-catalog-fixtures.js';
+import { verifyRevenuePostgres } from './revenue-postgres.mjs';
 import { verifyPromotions, verifyPromotionUpgrade } from './promotion-postgres.mjs';
 import { verifyInvoices, verifyInvoiceUpgrade } from './invoice-postgres.mjs';
 import { verifyRefunds, verifyRefundUpgrade } from './refund-postgres.mjs';
@@ -509,6 +510,7 @@ try {
       await migrate('booking-service',upgradeEnv),
     ],
   });
+  await verifyRevenuePostgres({ pool, app: real, config: loadConfig(demo), request, token, staff, seedRoom, fixtureCatalog });
 } finally {
   await Promise.all([pool.end(), old.end()]);
 }

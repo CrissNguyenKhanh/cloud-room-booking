@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
-      FE_SHA: ebce70d0907b4511a4d1a550a3ca5f042b46723a
-      BE_PROMOTION_SOURCE: a2c2f70f2d907ae7388731578469bc4cc81efefb
+      FE_SHA: c8c8308834a0643b59a8e41381668b1215173600
+      BE_REVENUE_SOURCE: 68d7cb5aa2f08b6635cfbf837f2705c4bef6848a
       BE_CHECKPOINT: d230d52b2e4c92b1dd3c657506505dc54b156106
       NODE_ENV: test
       PGHOST: 127.0.0.1
@@ -55,7 +55,7 @@ jobs:
       - name: Prepare isolated tools
         run: |
           git merge-base --is-ancestor "$BE_CHECKPOINT" HEAD
-          test "$(git rev-parse HEAD:services/booking-service)" = "$(git rev-parse "$BE_PROMOTION_SOURCE:services/booking-service")"
+          test "$(git rev-parse HEAD:services/booking-service)" = "$(git rev-parse "$BE_REVENUE_SOURCE:services/booking-service")"
           echo "::add-mask::$PGPASSWORD"
           mkdir -p runtime-evidence
           for service in identity-service booking-service notification-service; do
@@ -119,6 +119,11 @@ jobs:
           name: commerce-review-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             runtime-evidence/runtime-matrix.md
+            runtime-evidence/revenue-explain.txt
+            runtime-evidence/revenue-desktop.png
+            runtime-evidence/revenue-mobile.png
+            runtime-evidence/revenue-filters.png
+            runtime-evidence/revenue-reconciliation.png
             runtime-evidence/promo-staff.png
             runtime-evidence/promo-checkout-before-mobile.png
             runtime-evidence/promo-checkout-mobile.png

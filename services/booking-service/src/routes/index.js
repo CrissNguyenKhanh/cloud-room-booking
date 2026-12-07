@@ -5,12 +5,20 @@ import { requireOwnServiceOrdering, requireServiceOrderManagement } from "../mod
 import { createBookingBillingController } from "../modules/commerce/booking-billing.js";
 import { requireServiceCatalogAdmin } from "../modules/commerce/service-catalog-admin-controller.js";
 
+import { createRevenueController, requireRevenueRead } from "../modules/commerce/revenue.js";
+
 export function createRoutes({ controller, mediaController, reviewController, serviceCatalogController,
   serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, membership, refunds, invoices, promotions, pool, config }) {
   const router = Router();
   const auth = authMiddleware(config);
   const admin = [auth, requireRole("ADMIN")];
   const billing = createBookingBillingController(pool);
+  const revenuePath = "/api/v1/reports/revenue";
+  router.use(revenuePath, (_req, res, next) => {
+    res.set("Cache-Control", "no-store");
+    next();
+  });
+  router.get(revenuePath, auth, requireRevenueRead, asyncHandler(createRevenueController(pool)));
   for (const base of ["/api/v1/promotions", "/api/v1/vouchers"]) {
     router.use(base, (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
   }

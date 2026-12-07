@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { configFor, evidence, Pool, record, requireDisposableRunner, root, runCase, temp } from './support.mjs';
 
+import { verifyRevenueBrowser } from './revenue-browser.mjs';
 import { verifyPromotionBrowser } from './promotion-browser.mjs';
 import { verifyInvoiceBrowser } from './invoice-browser.mjs';
 import { verifyRefundBrowser } from './refund-browser.mjs';
@@ -91,7 +92,7 @@ try {
     await Promise.all([primary, 'http://127.0.0.1:3001/ready', backend + '/ready', 'http://127.0.0.1:3003/ready'].map(ready));
     browser = await chromium.launch();
   } catch {
-    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-16','H02/TC-18','H02/TC-32','H12/TC-19','H12/TC-20','003/TC-19','004/TC-16','005/TC-12','006/TC-07','007/TC-07','007/TC-08','008/TC-09','008/TC-10','009/TC-04','009/TC-05','010/TC-05','011/TC-05','012/TC-05'],
+    await record(['H02/TC-03','H02/TC-04','H02/TC-12','H02/TC-13','H02/TC-16','H02/TC-18','H02/TC-32','H12/TC-19','H12/TC-20','003/TC-19','004/TC-16','005/TC-12','006/TC-07','007/TC-07','007/TC-08','008/TC-09','008/TC-10','009/TC-04','009/TC-05','010/TC-05','011/TC-05','012/TC-05','013/TC-05','013/TC-06','013/TC-07'],
       'BLOCKED_ENVIRONMENT', 'real services or Chromium startup unavailable');
     throw new Error('Browser environment did not start');
   }
@@ -527,6 +528,7 @@ try {
   await verifyRefundBrowser({browser,manager,login,primary,backend,sql,bookings,refundCustomer,payPage,payButton,present,pageWidth});
   await verifyInvoiceBrowser({browser,manager,login,primary,backend,sql,invoiceCustomer,invoiceRoom,payButton,present,pageWidth});
   await verifyPromotionBrowser({browser,manager,login,primary,backend,sql,promotionCustomer,promotionRoom,payButton,present,pageWidth});
+  await verifyRevenueBrowser({ browser, login, primary, sql, pageWidth });
 } finally {
   await browser?.close();
   for (const child of services) child.kill();
