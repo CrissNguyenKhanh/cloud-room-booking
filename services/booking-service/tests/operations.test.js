@@ -94,7 +94,9 @@ test('updating room operation status returns 404 for an unknown room', async () 
 });
 
 test('calendar endpoint validates date ranges and limits access to front-desk roles', async () => {
-  const pool = { query: async (sql) => {
+  const queries = [];
+  const pool = { query: async (sql, values) => {
+    queries.push({ sql, values });
     if (sql.includes('SELECT id, room_number')) return { rows: [{ id: taskId, room_number: '101', name: 'Garden', room_type: 'deluxe', floor: 1, capacity: 2 }] };
     if (sql.includes('SELECT DISTINCT floor')) return { rows: [{ floor: 1 }] };
     if (sql.includes('SELECT DISTINCT room_type')) return { rows: [{ room_type: 'deluxe' }] };
@@ -110,6 +112,8 @@ test('calendar endpoint validates date ranges and limits access to front-desk ro
   const result = await request(app).get('/api/v1/operations/calendar?startDate=2026-01-01&endDate=2026-01-08&floor=1&roomType=deluxe')
     .set('Authorization', `Bearer ${token('MANAGER')}`);
   assert.equal(result.status, 200); assert.equal(result.body.data.rooms[0].bookings[0].stay_status, 'NOT_CHECKED_IN');
+  assert.deepEqual(queries.find(({ sql }) => sql.includes('SELECT id, room_number')).values, [1, 'deluxe']);
+  assert.deepEqual(queries.find(({ sql }) => sql.includes('SELECT b.id AS booking_id')).values, ['2026-01-01', '2026-01-08', 1, 'deluxe']);
 });
 
 test('arrivals and departures endpoints enforce RBAC and pass search/status filters', async () => {
