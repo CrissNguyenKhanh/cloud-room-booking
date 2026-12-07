@@ -32,7 +32,7 @@ Phạm Công Hiền phụ trách Commerce & Membership trong Booking Service, sc
 | 009 | Membership Tiers & Benefits | Nghiệm thu nội bộ 6/6, runtime tích lũy 78/78. Chính sách chính thức và quyền lợi tích hợp giữ PROPOSED. [Final review](../specs/009-membership-tiers-benefits/final-review.md) |
 | 010 | Refunds | Nghiệm thu nội bộ 7/7, runtime tích lũy 85/85. Policy refund và tích hợp Operations/Platform giữ PROPOSED. Migration 012 tạm. [Final review](../specs/010-refunds/final-review.md) |
 | 011 | Invoices | Nghiệm thu nội bộ 7/7, runtime tích lũy 92/92. Policy chứng từ và tích hợp Platform/Operations giữ PROPOSED. Migration 013 tạm. [Final review](../specs/011-invoices/final-review.md) |
-| 012 | Vouchers & Promotions | PROPOSED |
+| 012 | Vouchers & Promotions | Nghiệm thu nội bộ 7/7, runtime tích lũy 99/99. Policy ưu đãi và tích hợp giữ PROPOSED. Migration 014 tạm. [Final review](../specs/012-vouchers-promotions/final-review.md) |
 | 013 | Revenue Statistics | PROPOSED |
 | 014 | Final Integration & Release | PROPOSED |
 
