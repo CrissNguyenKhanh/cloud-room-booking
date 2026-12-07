@@ -109,10 +109,10 @@ export class OperationsRepository {
       FROM booking.bookings b JOIN booking.rooms r ON r.id = b.room_id
       LEFT JOIN booking.room_operation_statuses ros ON ros.room_id = r.id
       LEFT JOIN LATERAL (SELECT st.id, st.status FROM booking.stays st WHERE st.booking_id = b.id
-        AND st.status = 'CHECKED_IN' ORDER BY st.created_at DESC LIMIT 1) s ON true
+        ORDER BY st.created_at DESC LIMIT 1) s ON true
       WHERE b.status = 'CONFIRMED' AND b.check_in_date = $1::date
         AND ($2::text IS NULL OR b.booking_code ILIKE '%' || $2 || '%' OR r.room_number ILIKE '%' || $2 || '%')
-        AND ($3::text = 'ALL' OR ($3 = 'PENDING_CHECKIN' AND s.id IS NULL) OR ($3 = 'CHECKED_IN' AND s.id IS NOT NULL))
+        AND ($3::text = 'ALL' OR ($3 = 'PENDING_CHECKIN' AND s.id IS NULL) OR ($3 = 'CHECKED_IN' AND s.status = 'CHECKED_IN'))
       ORDER BY r.floor NULLS LAST, r.room_number, b.booking_code`, [date, search ?? null, status]);
     return rows;
   }
@@ -120,13 +120,83 @@ export class OperationsRepository {
   async getOperationsDepartures({ date, search, overdueOnly }) {
     const { rows } = await this.pool.query(`SELECT s.id AS stay_id, b.id AS booking_id, b.booking_code, s.room_id,
       r.room_number, r.name AS room_name, r.floor, b.check_in_date, b.check_out_date, b.guests,
-      s.checked_in_at, (b.check_out_date < $1::date) AS "isOverdue"
+      b.total_price, s.checked_in_at, (b.check_out_date < $1::date) AS "isOverdue"
       FROM booking.stays s JOIN booking.bookings b ON b.id = s.booking_id
       JOIN booking.rooms r ON r.id = s.room_id
       WHERE s.status = 'CHECKED_IN' AND b.check_out_date <= $1::date
         AND (NOT $3::boolean OR b.check_out_date < $1::date)
         AND ($2::text IS NULL OR b.booking_code ILIKE '%' || $2 || '%' OR r.room_number ILIKE '%' || $2 || '%')
       ORDER BY b.check_out_date, r.floor NULLS LAST, r.room_number`, [date, search ?? null, overdueOnly]);
+    return rows;
+  }
+
+  async checkInStay({ bookingId, bookingCode, userId, notes, date }) {
+    return this.transaction(async (db) => {
+      const selector = bookingId ? 'b.id = $1::uuid' : 'upper(b.booking_code) = upper($1)';
+      const { rows } = await db.query(`SELECT b.id, b.booking_code, b.room_id, b.status, b.check_in_date,
+        b.check_out_date, r.room_number, r.name AS room_name
+        FROM booking.bookings b JOIN booking.rooms r ON r.id = b.room_id
+        WHERE ${selector} FOR UPDATE OF b`, [bookingId ?? bookingCode]);
+      const booking = rows[0];
+      if (!booking) return { outcome: 'BOOKING_NOT_FOUND' };
+      if (booking.status !== 'CONFIRMED') return { outcome: 'BOOKING_NOT_CONFIRMED' };
+      const { rows: stays } = await db.query(`SELECT id FROM booking.stays
+        WHERE booking_id = $1 AND status IN ('CHECKED_IN', 'CHECKED_OUT') LIMIT 1`, [booking.id]);
+      if (stays.length) return { outcome: 'ALREADY_CHECKED_IN' };
+      if (date < String(booking.check_in_date).slice(0, 10)) return { outcome: 'CHECK_IN_NOT_STARTED' };
+      if (date >= String(booking.check_out_date).slice(0, 10)) return { outcome: 'CHECK_IN_EXPIRED' };
+      const { rows: statuses } = await db.query(`SELECT housekeeping_status, maintenance_status
+        FROM booking.room_operation_statuses WHERE room_id = $1 FOR UPDATE`, [booking.room_id]);
+      const roomStatus = statuses[0];
+      if (roomStatus?.maintenance_status === 'IN_PROGRESS') return { outcome: 'ROOM_MAINTENANCE' };
+      if (['DIRTY', 'CLEANING'].includes(roomStatus?.housekeeping_status)) return { outcome: 'ROOM_NOT_READY' };
+      const { rows: created } = await db.query(`INSERT INTO booking.stays
+        (booking_id, room_id, status, checked_in_at, checked_in_by, notes)
+        VALUES ($1, $2, 'CHECKED_IN', now(), $3, $4) RETURNING *`,
+      [booking.id, booking.room_id, userId, notes ?? '']);
+      return { outcome: 'OK', stay: created[0], bookingCode: booking.booking_code,
+        roomNumber: booking.room_number, roomName: booking.room_name };
+    });
+  }
+
+  async checkOutStay({ stayId, userId, notes }) {
+    return this.transaction(async (db) => {
+      const { rows } = await db.query(`SELECT s.*, b.total_price FROM booking.stays s
+        JOIN booking.bookings b ON b.id = s.booking_id WHERE s.id = $1 FOR UPDATE OF s`, [stayId]);
+      const stay = rows[0];
+      if (!stay) return { outcome: 'STAY_NOT_FOUND' };
+      if (stay.status !== 'CHECKED_IN') return { outcome: 'STAY_NOT_CHECKED_IN' };
+      const { rows: updatedRows } = await db.query(`UPDATE booking.stays SET status = 'CHECKED_OUT',
+        checked_out_at = now(), checked_out_by = $2, notes = COALESCE($3, notes), updated_at = now()
+        WHERE id = $1 RETURNING *`, [stayId, userId, notes ?? null]);
+      const updatedStay = updatedRows[0];
+      const { rows: taskRows } = await db.query(`INSERT INTO booking.housekeeping_tasks
+        (room_id, stay_id, task_type, priority, status, created_by)
+        VALUES ($1, $2, 'CHECKOUT_CLEAN', 'HIGH', 'PENDING', $3)
+        RETURNING id, room_id, stay_id, task_type, priority, status, created_by, created_at`,
+      [stay.room_id, stay.id, userId]);
+      await db.query(`INSERT INTO booking.room_operation_statuses
+        (room_id, housekeeping_status, updated_by, updated_at) VALUES ($1, 'DIRTY', $2, now())
+        ON CONFLICT (room_id) DO UPDATE SET housekeeping_status = 'DIRTY',
+        updated_by = EXCLUDED.updated_by, updated_at = now()`, [stay.room_id, userId]);
+      const payload = { stayId: stay.id, bookingId: stay.booking_id, userId,
+        roomId: stay.room_id, checkedOutAt: updatedStay.checked_out_at };
+      await db.query(`INSERT INTO booking.outbox_events (event_type, aggregate_id, user_id, payload)
+        VALUES ('STAY_CHECKED_OUT', $1, $2, $3)`, [stay.id, userId, payload]);
+      return { outcome: 'OK', stay: updatedStay, housekeepingTask: taskRows[0], totalPrice: Number(stay.total_price) };
+    });
+  }
+
+  async getOperationsStays({ status, search, floor }) {
+    const { rows } = await this.pool.query(`SELECT s.id AS stay_id, s.status, s.notes, s.checked_in_at,
+      s.checked_out_at, b.id AS booking_id, b.booking_code, b.check_in_date, b.check_out_date, b.guests, b.total_price,
+      r.id AS room_id, r.room_number, r.name AS room_name, r.floor
+      FROM booking.stays s JOIN booking.bookings b ON b.id = s.booking_id
+      JOIN booking.rooms r ON r.id = s.room_id
+      WHERE ($1::text = 'ALL' OR s.status = $1)
+        AND ($2::text IS NULL OR b.booking_code ILIKE '%' || $2 || '%' OR r.room_number ILIKE '%' || $2 || '%')
+        AND ($3::int IS NULL OR r.floor = $3)
+      ORDER BY s.checked_in_at DESC, r.floor NULLS LAST, r.room_number`, [status, search ?? null, floor ?? null]);
     return rows;
   }
 

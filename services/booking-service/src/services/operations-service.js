@@ -17,6 +17,27 @@ export class OperationsService {
   getOperationsCalendar(filters) { return this.repository.getOperationsCalendar(filters); }
   getOperationsArrivals(filters) { return this.repository.getOperationsArrivals(filters); }
   getOperationsDepartures(filters) { return this.repository.getOperationsDepartures(filters); }
+  async checkInStay({ bookingId, bookingCode, notes }, user) {
+    const result = await this.repository.checkInStay({ bookingId, bookingCode, notes, userId: user.id, date: todayInVietnam() });
+    const errors = {
+      BOOKING_NOT_FOUND: [404, 'BOOKING_NOT_FOUND', 'Không tìm thấy booking'],
+      BOOKING_NOT_CONFIRMED: [409, 'BOOKING_NOT_CONFIRMED', 'Booking không ở trạng thái CONFIRMED'],
+      ALREADY_CHECKED_IN: [409, 'STAY_ALREADY_EXISTS', 'Booking này đã có kỳ lưu trú'],
+      CHECK_IN_NOT_STARTED: [409, 'CHECK_IN_NOT_STARTED', 'Chưa đến ngày nhận phòng của booking'],
+      CHECK_IN_EXPIRED: [409, 'CHECK_IN_EXPIRED', 'Đã quá ngày trả phòng của booking'],
+      ROOM_MAINTENANCE: [409, 'ROOM_UNAVAILABLE', 'Phòng đang được bảo trì'],
+      ROOM_NOT_READY: [409, 'ROOM_NOT_READY', 'Phòng chưa sẵn sàng hoặc đang được dọn'],
+    };
+    if (errors[result.outcome]) throw new ApiError(...errors[result.outcome]);
+    return result;
+  }
+  async checkOutStay(stayId, { notes }, user) {
+    const result = await this.repository.checkOutStay({ stayId, userId: user.id, notes });
+    if (result.outcome === 'STAY_NOT_FOUND') throw new ApiError(404, 'STAY_NOT_FOUND', 'Không tìm thấy kỳ lưu trú');
+    if (result.outcome === 'STAY_NOT_CHECKED_IN') throw new ApiError(409, 'STAY_NOT_CHECKED_IN', 'Kỳ lưu trú không ở trạng thái CHECKED_IN');
+    return result;
+  }
+  getOperationsStays(filters) { return this.repository.getOperationsStays(filters); }
   async updateRoomOperationStatus(roomId, payload, user) {
     if (user.role === 'HOUSEKEEPING' && payload.maintenanceStatus && payload.maintenanceStatus !== 'NEEDED') {
       throw new ApiError(403, 'FORBIDDEN', 'Buồng phòng chỉ được báo bảo trì ở trạng thái NEEDED');

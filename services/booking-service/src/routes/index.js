@@ -41,6 +41,9 @@ export function createRoutes({ controller, mediaController, operationsController
   router.get('/api/v1/operations/calendar', ...receptionRoles, asyncHandler(operationsController.operationsCalendar));
   router.get('/api/v1/operations/arrivals', ...receptionRoles, asyncHandler(operationsController.operationsArrivals));
   router.get('/api/v1/operations/departures', ...receptionRoles, asyncHandler(operationsController.operationsDepartures));
+  router.post('/api/v1/operations/check-in', ...receptionRoles, asyncHandler(operationsController.checkInStay));
+  router.post('/api/v1/operations/stays/:stayId/check-out', ...receptionRoles, asyncHandler(operationsController.checkOutStay));
+  router.get('/api/v1/operations/stays', ...receptionRoles, asyncHandler(operationsController.operationsStays));
 
   // ----- Admin: quản lý phòng -----
   router.post('/api/v1/admin/rooms', ...admin, asyncHandler(controller.createRoom));

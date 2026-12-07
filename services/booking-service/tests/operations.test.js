@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import { createApp } from '../src/app.js';
 import { OperationsService } from '../src/services/operations-service.js';
 import { OperationsRepository } from '../src/repositories/operations-repository.js';
+import { todayInVietnam, addDays } from '../src/utils/stay.js';
 
 const config = { nodeEnv: 'test', frontendOrigin: 'http://localhost:5173', serviceName: 'booking-service',
   jwtSecret: 'test-secret-that-is-at-least-thirty-two-characters', jwtIssuer: 'test-issuer', jwtAudience: 'test-audience',
@@ -15,6 +16,42 @@ const taskId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 const token = (role = 'HOUSEKEEPING') => jwt.sign({ role, status: 'ACTIVE' }, config.jwtSecret,
   { subject: userId, issuer: config.jwtIssuer, audience: config.jwtAudience, expiresIn: '1h' });
 const dispatcher = { dispatchById: async () => {}, retryBatch: async () => [] };
+const bookingId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const stayId = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+const roomId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+const currentDate = todayInVietnam();
+
+function stayPool({ booking = {}, stayStatus = 'CHECKED_IN', housekeepingStatus = 'CLEAN', maintenanceStatus = 'NONE' } = {}) {
+  const statements = [];
+  const bookingRow = { id: bookingId, booking_code: 'CS-TEST-1', room_id: roomId, status: 'CONFIRMED',
+    check_in_date: addDays(currentDate, -1), check_out_date: addDays(currentDate, 2), room_number: '101',
+    room_name: 'Garden', ...booking };
+  const stayRow = { id: stayId, booking_id: bookingId, room_id: roomId, status: stayStatus,
+    checked_in_at: `${currentDate}T08:00:00.000Z`, checked_out_at: null, notes: '', total_price: 2500000 };
+  const pool = {
+    statements,
+    async query(sql, values = []) {
+      statements.push({ sql, values, transaction: false });
+      if (sql.includes('FROM booking.stays s JOIN booking.bookings')) return { rows: [{ stay_id: stayId, status: stayStatus, booking_code: 'CS-TEST-1' }] };
+      return { rows: [] };
+    },
+    async connect() {
+      return { async query(sql, values = []) {
+        statements.push({ sql, values, transaction: true });
+        if (sql.includes('FROM booking.bookings b JOIN booking.rooms')) return { rows: booking.missing ? [] : [bookingRow] };
+        if (sql.includes("WHERE booking_id = $1 AND status IN")) return { rows: booking.existingStay ? [{ id: stayId }] : [] };
+        if (sql.includes('FROM booking.room_operation_statuses WHERE')) return { rows: [{ housekeeping_status: housekeepingStatus, maintenance_status: maintenanceStatus }] };
+        if (sql.includes('INSERT INTO booking.stays')) return { rows: [{ ...stayRow, status: 'CHECKED_IN', checked_in_by: userId }] };
+        if (sql.includes('FROM booking.stays s') && sql.includes('FOR UPDATE OF s')) return { rows: [{ ...stayRow, status: stayStatus }] };
+        if (sql.includes("UPDATE booking.stays SET status = 'CHECKED_OUT'")) return { rows: [{ ...stayRow, status: 'CHECKED_OUT', checked_out_at: '2026-12-06T08:00:00Z', checked_out_by: userId }] };
+        if (sql.includes('INSERT INTO booking.housekeeping_tasks')) return { rows: [{ id: taskId, room_id: roomId,
+          stay_id: stayId, task_type: 'CHECKOUT_CLEAN', priority: 'HIGH', status: 'PENDING', created_by: userId }] };
+        return { rows: [], rowCount: 1, release() {} };
+      }, release() {} };
+    },
+  };
+  return pool;
+}
 
 function appFor(pool = { query: async () => ({ rows: [] }) }) {
   return createApp({ pool, config, identityClient: { assertActive: async () => ({ status: 'ACTIVE' }) }, dispatcher });
@@ -224,5 +261,76 @@ test('cancelling an in-progress task keeps the room CLEANING while another task 
   assert.ok(statements.some(({ sql }) => sql.includes('SELECT EXISTS') && sql.includes("status = 'IN_PROGRESS'")));
   assert.equal(statements.some(({ sql }) => sql.includes('INSERT INTO booking.room_operation_statuses')), false);
   assert.equal(statements[0].sql, 'BEGIN'); assert.equal(statements.at(-1).sql, 'COMMIT');
+});
+
+test('check-in accepts QR and booking code for front-desk roles, while housekeeping is forbidden', async () => {
+  const pool = stayPool(); const app = appFor(pool);
+  const forbidden = await request(app).post('/api/v1/operations/check-in')
+    .set('Authorization', `Bearer ${token('HOUSEKEEPING')}`).send({ qrCode: 'CLOUDSTAY:CS-TEST-1' });
+  assert.equal(forbidden.status, 403); assert.equal(forbidden.body.error.code, 'FORBIDDEN');
+  const checkedIn = await request(app).post('/api/v1/operations/check-in')
+    .set('Authorization', `Bearer ${token('RECEPTIONIST')}`).send({ qrCode: 'CLOUDSTAY:CS-TEST-1', notes: 'Guest arrived' });
+  assert.equal(checkedIn.status, 201); assert.equal(checkedIn.body.data.stay.status, 'CHECKED_IN');
+  assert.equal(checkedIn.body.data.bookingCode, 'CS-TEST-1'); assert.equal(checkedIn.body.data.roomNumber, '101');
+  assert.deepEqual(pool.statements.find(({ sql }) => sql.includes('FROM booking.bookings b JOIN booking.rooms')).values, ['CS-TEST-1']);
+  assert.ok(pool.statements.some(({ sql }) => sql.includes('FOR UPDATE OF b')));
+  assert.equal(pool.statements[0].sql, 'BEGIN'); assert.equal(pool.statements.at(-1).sql, 'COMMIT');
+  const codeResponse = await request(appFor(stayPool())).post('/api/v1/operations/check-in')
+    .set('Authorization', `Bearer ${token('ADMIN')}`).send({ bookingCode: 'CS-TEST-1' });
+  assert.equal(codeResponse.status, 201); assert.equal(codeResponse.body.data.stay.status, 'CHECKED_IN');
+});
+
+test('check-in validates selectors and returns not found for an unknown booking', async () => {
+  const app = appFor(stayPool({ booking: { missing: true } }));
+  const empty = await request(app).post('/api/v1/operations/check-in').set('Authorization', `Bearer ${token('ADMIN')}`).send({});
+  assert.equal(empty.status, 400);
+  const badId = await request(app).post('/api/v1/operations/check-in').set('Authorization', `Bearer ${token('ADMIN')}`).send({ bookingId: 'bad' });
+  assert.equal(badId.status, 400);
+  const missing = await request(app).post('/api/v1/operations/check-in').set('Authorization', `Bearer ${token('MANAGER')}`).send({ bookingCode: 'CS-MISSING' });
+  assert.equal(missing.status, 404); assert.equal(missing.body.error.code, 'BOOKING_NOT_FOUND');
+});
+
+test('check-in rejects dirty, cleaning, maintenance and already-used bookings', async () => {
+  for (const scenario of [
+    [{ housekeepingStatus: 'DIRTY' }, 'ROOM_NOT_READY'],
+    [{ housekeepingStatus: 'CLEANING' }, 'ROOM_NOT_READY'],
+    [{ maintenanceStatus: 'IN_PROGRESS' }, 'ROOM_UNAVAILABLE'],
+    [{ booking: { existingStay: true } }, 'STAY_ALREADY_EXISTS'],
+    [{ booking: { status: 'CANCELLED' } }, 'BOOKING_NOT_CONFIRMED'],
+    [{ booking: { check_in_date: addDays(currentDate, 1) } }, 'CHECK_IN_NOT_STARTED'],
+    [{ booking: { check_out_date: currentDate } }, 'CHECK_IN_EXPIRED'],
+  ]) {
+    const [options, expected] = scenario;
+    const result = await request(appFor(stayPool(options))).post('/api/v1/operations/check-in')
+      .set('Authorization', `Bearer ${token('ADMIN')}`).send({ bookingCode: 'CS-TEST-1' });
+    assert.equal(result.status, 409); assert.equal(result.body.error.code, expected);
+  }
+});
+
+test('check-out updates the stay, room, cleaning task and outbox in one transaction', async () => {
+  const pool = stayPool(); const app = appFor(pool);
+  const response = await request(app).post(`/api/v1/operations/stays/${stayId}/check-out`)
+    .set('Authorization', `Bearer ${token('MANAGER')}`).send({ notes: 'Late checkout' });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.data.stay.status, 'CHECKED_OUT');
+  assert.equal(response.body.data.housekeepingTask.task_type, 'CHECKOUT_CLEAN');
+  assert.equal(response.body.data.totalPrice, 2500000);
+  assert.ok(pool.statements.some(({ sql }) => sql.includes('FOR UPDATE OF s')));
+  const roomUpdate = pool.statements.find(({ sql }) => sql.includes('INSERT INTO booking.room_operation_statuses'));
+  assert.match(roomUpdate.sql, /'DIRTY'/); assert.equal(roomUpdate.values[1], userId);
+  const outbox = pool.statements.find(({ sql }) => sql.includes('INSERT INTO booking.outbox_events'));
+  assert.ok(outbox); assert.equal(outbox.values[0], stayId); assert.equal(outbox.values[1], userId);
+  assert.equal(pool.statements[0].sql, 'BEGIN'); assert.equal(pool.statements.at(-1).sql, 'COMMIT');
+  assert.ok(pool.statements.every((statement) => statement.transaction));
+});
+
+test('operations stays endpoint filters stays for reception staff and blocks housekeeping', async () => {
+  const pool = stayPool(); const app = appFor(pool);
+  const forbidden = await request(app).get('/api/v1/operations/stays').set('Authorization', `Bearer ${token('HOUSEKEEPING')}`);
+  assert.equal(forbidden.status, 403);
+  const response = await request(app).get('/api/v1/operations/stays?status=ALL&search=CS&floor=1')
+    .set('Authorization', `Bearer ${token('RECEPTIONIST')}`);
+  assert.equal(response.status, 200); assert.equal(response.body.data[0].booking_code, 'CS-TEST-1');
+  assert.deepEqual(pool.statements.at(-1).values, ['ALL', 'CS', 1]);
 });
 

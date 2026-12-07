@@ -33,6 +33,14 @@ const departuresQuery = z.object({
   date: z.iso.date().optional(), search: z.string().trim().max(100).optional(),
   overdueOnly: z.enum(['true', 'false']).default('false'),
 }).strict();
+const checkInBody = z.object({
+  bookingId: z.uuid().optional(), bookingCode: z.string().trim().min(1).max(100).optional(),
+  qrCode: z.string().trim().min(1).max(150).optional(), notes: z.string().max(2000).optional(),
+}).strict().refine((value) => value.bookingId || value.bookingCode || value.qrCode,
+  { message: 'Cần bookingId, bookingCode hoặc qrCode' });
+const checkOutBody = z.object({ notes: z.string().max(2000).optional() }).strict();
+const staysQuery = z.object({ status: z.enum(['CHECKED_IN', 'CHECKED_OUT', 'ALL']).default('CHECKED_IN'),
+  search: z.string().trim().max(100).optional(), floor: z.coerce.number().int().min(-10).max(200).optional() }).strict();
 
 export function createOperationsController({ service }) {
   return {
@@ -72,6 +80,24 @@ export function createOperationsController({ service }) {
     operationsDepartures: async (req, res) => {
       const query = departuresQuery.parse(req.query);
       res.json({ data: await service.getOperationsDepartures({ ...query, date: query.date ?? todayInVietnam(), overdueOnly: query.overdueOnly === 'true' }) });
+    },
+    checkInStay: async (req, res) => {
+      const input = checkInBody.parse(req.body);
+      const qrValue = input.qrCode?.replace(/^CLOUDSTAY:/i, '').trim();
+      const bookingCode = input.bookingCode ?? qrValue;
+      const result = await service.checkInStay({ bookingId: input.bookingId, bookingCode, notes: input.notes }, req.user);
+      const { outcome: _outcome, ...data } = result;
+      res.status(201).json({ data });
+    },
+    checkOutStay: async (req, res) => {
+      const stayId = z.uuid().parse(req.params.stayId);
+      const result = await service.checkOutStay(stayId, checkOutBody.parse(req.body), req.user);
+      const { outcome: _outcome, ...data } = result;
+      res.json({ data });
+    },
+    operationsStays: async (req, res) => {
+      const query = staysQuery.parse(req.query);
+      res.json({ data: await service.getOperationsStays(query) });
     },
   };
 }
