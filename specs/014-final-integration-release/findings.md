@@ -10,7 +10,6 @@
 | INT-F06 LOW | Vite main chunk vẫn quá ngưỡng 500 kB. Candidate còn thêm UI Operations. | Hiền + Nam | Tách route đơn dịch vụ, không đổi ngưỡng. Báo số build riêng cho mỗi tree. |
 | INT-F07 LOW | Hợp nhất App FE sinh import LoadingState trùng và trùng ý đồ điều hướng Header. | Hiền + Nam | Gỡ import trùng, giữ role-aware menu cho hai module. Full Vitest, build và Chromium. |
 | INT-F08 MEDIUM | Đối chiếu module boundaries và Commerce handoff thấy hai namespace Revenue khác nhau. | Khánh + Hiền | Candidate dùng shared reports.read đối với URL Commerce 013, không nhân bản API. **PROPOSED** cho đồng bộ tài liệu nhóm. |
-
 | INT-F09 HIGH | Rà `notification-service/src/middleware/auth.js` và WebSocket source cho thấy xác thực dùng JWT/expiry và role claim. Chưa có bằng chứng kiểm phiên sống đồng bộ với Identity trong runtime. Việc khóa hoặc đổi quyền cần chính sách nhất quán across-service. | Khánh | Giữ source Notification của Platform. Chốt hợp đồng revocation cho REST và WebSocket rồi kiểm bằng tài khoản lab; tiêu chí delivery TC-05 là độc lập. **PLATFORM_SESSION_REVIEW_REQUIRED**. |
 
 Không mở rộng các endpoint thuộc Operations hoặc Platform để đóng finding thuộc owner khác.
