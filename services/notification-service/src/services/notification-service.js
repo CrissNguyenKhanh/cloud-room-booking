@@ -1,4 +1,5 @@
 import { ApiError } from '../utils/errors.js';
+import { normalizeRole, ROLES } from '../config/rbac.js';
 
 function formatBookingDate(value) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return null;
@@ -16,7 +17,12 @@ function callerText(value, fallback) {
 }
 
 function hasAdminRole(actor) {
-  return typeof actor?.role === 'string' && actor.role.toUpperCase() === 'ADMIN';
+  return normalizeRole(actor?.role) === ROLES.ADMIN;
+}
+
+function isCustomerCancelledBy(value) {
+  const upper = trimmedString(value).toUpperCase();
+  return upper === 'USER' || upper === ROLES.CUSTOMER;
 }
 
 function buildCreatedAdminMessage({ bookingCode, roomName, checkInDate, checkOutDate }) {
@@ -35,8 +41,7 @@ function buildCancelledAdminMessage({ bookingCode, roomName, reason }) {
 
 function isAdminVisibleEvent(event, payload) {
   if (event.event_type === 'BOOKING_CREATED') return true;
-  return event.event_type === 'BOOKING_CANCELLED'
-    && trimmedString(payload.cancelled_by).toUpperCase() === 'USER';
+  return event.event_type === 'BOOKING_CANCELLED' && isCustomerCancelledBy(payload.cancelled_by);
 }
 
 function notificationForActor(notification, actor) {
@@ -47,8 +52,8 @@ function notificationForActor(notification, actor) {
     payload: {
       ...payload,
       title: callerText(payload.admin_title, payload.title),
-      message: callerText(payload.admin_message, payload.message)
-    }
+      message: callerText(payload.admin_message, payload.message),
+    },
   };
 }
 
@@ -80,8 +85,8 @@ export function buildNotificationPayload(event) {
         bookingCode,
         roomName,
         checkInDate,
-        checkOutDate
-      }))
+        checkOutDate,
+      })),
     };
   }
 
@@ -100,14 +105,14 @@ export function buildNotificationPayload(event) {
     const notificationPayload = {
       ...payload,
       title: payload.title ?? 'Đặt phòng đã bị hủy',
-      message: payload.message ?? generatedMessage
+      message: payload.message ?? generatedMessage,
     };
-    if (trimmedString(payload.cancelled_by).toUpperCase() === 'USER') {
+    if (isCustomerCancelledBy(payload.cancelled_by)) {
       notificationPayload.admin_title = callerText(payload.admin_title, 'Khách đã hủy đặt phòng');
       notificationPayload.admin_message = callerText(payload.admin_message, buildCancelledAdminMessage({
         bookingCode,
         roomName,
-        reason
+        reason,
       }));
     }
     return notificationPayload;
@@ -121,13 +126,14 @@ export class NotificationService {
     this.repository = repository;
     this.realtime = realtime;
   }
+
   async receive(event) {
     const payload = buildNotificationPayload(event);
     const adminVisible = isAdminVisibleEvent(event, payload);
     const result = await this.repository.create({
       ...event,
       payload,
-      adminVisible
+      adminVisible,
     });
     if (result.created && this.realtime?.publishNotificationCreated) {
       try {
@@ -135,30 +141,94 @@ export class NotificationService {
           notificationId: result.notification.id,
           eventType: event.event_type,
           userId: event.user_id,
-          adminVisible: Boolean(result.notification.admin_visible ?? adminVisible)
+          adminVisible: Boolean(result.notification.admin_visible ?? adminVisible),
         });
       } catch (error) {
         console.error(JSON.stringify({
           timestamp: new Date().toISOString(),
           service: 'notification-service',
           event: 'realtime_publish_failed',
-          errorType: error instanceof Error ? error.name : 'UnknownError'
+          errorType: error instanceof Error ? error.name : 'UnknownError',
         }));
       }
     }
     return result;
   }
-  async list(actor) {
-    const notifications = hasAdminRole(actor)
+
+  async list(actor, query = {}) {
+    const isAdmin = hasAdminRole(actor);
+    const status = query.status ?? 'all';
+    const type = query.type ?? null;
+    const page = query.page ?? 1;
+    const limit = query.limit ?? 50;
+
+    if (this.repository.listNotifications && this.repository.countUnread) {
+      const [{ notifications, total }, unreadCount] = await Promise.all([
+        this.repository.listNotifications({
+          actorId: actor.id,
+          isAdmin,
+          status,
+          type,
+          page,
+          limit,
+        }),
+        this.repository.countUnread({ actorId: actor.id, isAdmin }),
+      ]);
+      return {
+        data: notifications.map((notification) => notificationForActor(notification, actor)),
+        meta: { page, limit, total, unread_count: unreadCount },
+      };
+    }
+
+    const allNotifications = isAdmin
       ? await this.repository.listForAdmin(actor.id)
       : await this.repository.listByUser(actor.id);
-    return notifications.map((notification) => notificationForActor(notification, actor));
+    const unreadCount = allNotifications.filter((item) => !item.read_at).length;
+    const filtered = allNotifications.filter((item) => {
+      if (type && item.type !== type) return false;
+      if (status === 'unread') return !item.read_at;
+      if (status === 'read') return Boolean(item.read_at);
+      return true;
+    });
+    const paged = filtered.slice((page - 1) * limit, page * limit);
+    return {
+      data: paged.map((notification) => notificationForActor(notification, actor)),
+      meta: { page, limit, total: filtered.length, unread_count: unreadCount },
+    };
   }
+
+  async unreadCount(actor) {
+    const isAdmin = hasAdminRole(actor);
+    if (this.repository.countUnread) {
+      return { unread_count: await this.repository.countUnread({ actorId: actor.id, isAdmin }) };
+    }
+    const items = isAdmin
+      ? await this.repository.listForAdmin(actor.id)
+      : await this.repository.listByUser(actor.id);
+    return { unread_count: items.filter((item) => !item.read_at).length };
+  }
+
   async markRead(id, actor) {
     const result = hasAdminRole(actor)
       ? await this.repository.markReadByAdmin(id, actor.id)
       : await this.repository.markRead(id, actor.id);
     if (!result) throw new ApiError(404, 'NOTIFICATION_NOT_FOUND', 'Không tìm thấy thông báo');
     return notificationForActor(result, actor);
+  }
+
+  async markAllRead(actor) {
+    const isAdmin = hasAdminRole(actor);
+    if (this.repository.markAllRead) {
+      return this.repository.markAllRead({ actorId: actor.id, isAdmin });
+    }
+    const items = isAdmin
+      ? await this.repository.listForAdmin(actor.id)
+      : await this.repository.listByUser(actor.id);
+    const unread = items.filter((item) => !item.read_at);
+    for (const item of unread) {
+      if (isAdmin) await this.repository.markReadByAdmin(item.id, actor.id);
+      else await this.repository.markRead(item.id, actor.id);
+    }
+    return { updated_count: unread.length, unread_count: 0 };
   }
 }

@@ -1,18 +1,73 @@
 import crypto from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { ApiError } from '../utils/errors.js';
+import { hasPermission, normalizeRole } from '../config/rbac.js';
 
-export function authMiddleware(config) {
-  return (req, _res, next) => {
+/**
+ * Verifies the Bearer JWT, enforces active status and checks live database
+ * account state / session_version when repository lookup is available.
+ */
+export function authMiddleware(config, repository = null) {
+  return async (req, _res, next) => {
     const [scheme, token] = (req.get('Authorization') || '').split(' ');
-    if (scheme !== 'Bearer' || !token) return next(new ApiError(401, 'AUTH_REQUIRED', 'Yêu cầu JWT hợp lệ'));
+    if (scheme !== 'Bearer' || !token) {
+      return next(new ApiError(401, 'AUTH_REQUIRED', 'Yêu cầu JWT hợp lệ'));
+    }
+
     try {
       const claims = jwt.verify(token, config.jwtSecret, {
-        algorithms: ['HS256'], issuer: config.jwtIssuer, audience: config.jwtAudience
+        algorithms: ['HS256'],
+        issuer: config.jwtIssuer,
+        audience: config.jwtAudience,
       });
-      if (typeof claims.sub !== 'string' || !claims.sub) throw new Error('Missing subject');
-      req.user = { id: claims.sub, role: claims.role, status: claims.status };
-      if (req.user.status !== 'ACTIVE') return next(new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khóa'));
+
+      if (typeof claims.sub !== 'string' || !claims.sub) {
+        throw new Error('Missing subject');
+      }
+
+      const normalizedClaimRole = normalizeRole(claims.role);
+      if (!normalizedClaimRole) {
+        return next(new ApiError(401, 'INVALID_TOKEN', 'Vai trò trong JWT không hợp lệ'));
+      }
+
+      if (claims.status !== 'ACTIVE') {
+        return next(new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khóa'));
+      }
+
+      const tokenSessionVersion = claims.sv === undefined ? 1 : Number(claims.sv);
+      if (!Number.isInteger(tokenSessionVersion) || tokenSessionVersion < 1) {
+        return next(new ApiError(401, 'INVALID_TOKEN', 'Phiên đăng nhập trong JWT không hợp lệ'));
+      }
+
+      let resolvedRole = normalizedClaimRole;
+      let resolvedStatus = claims.status;
+      let resolvedSessionVersion = tokenSessionVersion;
+
+      if (repository?.findAuthStateById) {
+        const account = await repository.findAuthStateById(claims.sub);
+        if (!account) {
+          return next(new ApiError(401, 'INVALID_TOKEN', 'Phiên đăng nhập không còn hợp lệ'));
+        }
+        if (account.status !== 'ACTIVE') {
+          return next(new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khóa'));
+        }
+        const currentSv = Number(account.session_version ?? 1);
+        if (tokenSessionVersion !== currentSv) {
+          return next(
+            new ApiError(401, 'SESSION_REVOKED', 'Phiên đăng nhập đã hết hiệu lực, vui lòng đăng nhập lại'),
+          );
+        }
+        resolvedRole = normalizeRole(account.role) ?? normalizedClaimRole;
+        resolvedStatus = account.status;
+        resolvedSessionVersion = currentSv;
+      }
+
+      req.user = {
+        id: claims.sub,
+        role: resolvedRole,
+        status: resolvedStatus,
+        sessionVersion: resolvedSessionVersion,
+      };
       next();
     } catch (error) {
       if (error instanceof ApiError) return next(error);
@@ -21,10 +76,68 @@ export function authMiddleware(config) {
   };
 }
 
+export const authenticate = authMiddleware;
+
 export function requireRole(role) {
-  return (req, _res, next) => req.user?.role === role
-    ? next()
-    : next(new ApiError(403, 'FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này'));
+  const expected = normalizeRole(role);
+  return (req, _res, next) => {
+    if (!req.user) {
+      return next(new ApiError(401, 'AUTH_REQUIRED', 'Yêu cầu xác thực'));
+    }
+    const actual = normalizeRole(req.user.role);
+    if (!expected || actual !== expected) {
+      return next(new ApiError(403, 'FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này'));
+    }
+    return next();
+  };
+}
+
+export function requireAnyRole(roles) {
+  const allowed = new Set(roles.map((role) => normalizeRole(role)).filter(Boolean));
+  return (req, _res, next) => {
+    if (!req.user) {
+      return next(new ApiError(401, 'AUTH_REQUIRED', 'Yêu cầu xác thực'));
+    }
+    const actual = normalizeRole(req.user.role);
+    if (!actual || !allowed.has(actual)) {
+      return next(new ApiError(403, 'FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này'));
+    }
+    return next();
+  };
+}
+
+export function requirePermission(permission) {
+  return (req, _res, next) => {
+    if (!req.user) {
+      return next(new ApiError(401, 'AUTH_REQUIRED', 'Yêu cầu xác thực'));
+    }
+    if (!hasPermission(req.user.role, permission)) {
+      return next(new ApiError(403, 'FORBIDDEN', 'Bạn không có quyền thực hiện thao tác này'));
+    }
+    return next();
+  };
+}
+
+export function requireOwnership(resolveOwnerId, { allowRoles = [] } = {}) {
+  const elevated = new Set(allowRoles.map((role) => normalizeRole(role)).filter(Boolean));
+  return async (req, _res, next) => {
+    if (!req.user) {
+      return next(new ApiError(401, 'AUTH_REQUIRED', 'Yêu cầu xác thực'));
+    }
+    const actualRole = normalizeRole(req.user.role);
+    if (actualRole && elevated.has(actualRole)) {
+      return next();
+    }
+    try {
+      const ownerId = await resolveOwnerId(req);
+      if (ownerId && ownerId === req.user.id) {
+        return next();
+      }
+      return next(new ApiError(403, 'FORBIDDEN', 'Bạn không có quyền truy cập tài nguyên này'));
+    } catch (error) {
+      return next(error);
+    }
+  };
 }
 
 export function internalAuth(config) {
