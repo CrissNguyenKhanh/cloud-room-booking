@@ -34,7 +34,7 @@ Phạm Công Hiền phụ trách Commerce & Membership trong Booking Service, sc
 | 011 | Invoices | Nghiệm thu nội bộ 7/7, runtime tích lũy 92/92. Policy chứng từ và tích hợp Platform/Operations giữ PROPOSED. Migration 013 tạm. [Final review](../specs/011-invoices/final-review.md) |
 | 012 | Vouchers & Promotions | Nghiệm thu nội bộ 7/7, runtime tích lũy 99/99. Policy ưu đãi và tích hợp giữ PROPOSED. Migration 014 tạm. [Final review](../specs/012-vouchers-promotions/final-review.md) |
 | 013 | Revenue Statistics | Nghiệm thu nội bộ 8/8, runtime tích lũy 107/107. Booking Service đọc dòng tiền MOCK, ưu đãi và phí dịch vụ theo kỳ; dashboard và CSV đã kiểm trên Chromium. Tích hợp namespace/RBAC Platform và settlement còn mở. [Final review](../specs/013-revenue-statistics/final-review.md) |
-| 014 | Final Integration & Release | PROPOSED |
+| 014 | Final Integration & Release | Commerce FEATURE COMPLETE / INTERNAL PASS, standalone 107/107. Candidate lab 112/112 + Docker PASS. Tích hợp chung cần lịch sử migration, writer check-in/out, shared session review và staging được cấp quyền. Shared production PENDING. [Final review](../specs/014-final-integration-release/final-review.md) |
 
 Thứ tự 008–014 là đề xuất roadmap nội bộ. Tích hợp chung còn provisioning/RBAC, checkout và settlement, điều phối migration tạm, xác minh cloud. [Bằng chứng 52/52](../specs/006-billing-integration/final-review.md) Khi lập roadmap tiếp theo, nhóm duyệt phase, priority, số thứ tự và nội dung từng milestone. Tham chiếu [H02](../specs/001-h02-payment-mock/spec.md) và [H12](../specs/002-h12-service-catalog/spec.md) trong backend theo SHA đã được duyệt.
 
