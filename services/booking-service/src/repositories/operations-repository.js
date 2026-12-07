@@ -130,7 +130,7 @@ export class OperationsRepository {
     return rows;
   }
 
-  async checkInStay({ bookingId, bookingCode, userId, notes, date }) {
+  async checkInStay({ bookingId, bookingCode, userId, userRole, notes, date }) {
     return this.transaction(async (db) => {
       const selector = bookingId ? 'b.id = $1::uuid' : 'upper(b.booking_code) = upper($1)';
       const { rows } = await db.query(`SELECT b.id, b.booking_code, b.room_id, b.status, b.check_in_date,
@@ -154,12 +154,15 @@ export class OperationsRepository {
         (booking_id, room_id, status, checked_in_at, checked_in_by, notes)
         VALUES ($1, $2, 'CHECKED_IN', now(), $3, $4) RETURNING *`,
       [booking.id, booking.room_id, userId, notes ?? '']);
+      await this.writeOperationLog(db, { user: { id: userId, role: userRole }, action: 'STAY_CHECKED_IN',
+        entityType: 'STAY', entityId: created[0].id, roomId: booking.room_id,
+        summary: 'Guest checked in', metadata: { bookingId: booking.id } });
       return { outcome: 'OK', stay: created[0], bookingCode: booking.booking_code,
         roomNumber: booking.room_number, roomName: booking.room_name };
     });
   }
 
-  async checkOutStay({ stayId, userId, notes }) {
+  async checkOutStay({ stayId, userId, userRole, notes }) {
     return this.transaction(async (db) => {
       const { rows } = await db.query(`SELECT s.*, b.total_price FROM booking.stays s
         JOIN booking.bookings b ON b.id = s.booking_id WHERE s.id = $1 FOR UPDATE OF s`, [stayId]);
@@ -183,11 +186,14 @@ export class OperationsRepository {
         roomId: stay.room_id, checkedOutAt: updatedStay.checked_out_at };
       await db.query(`INSERT INTO booking.outbox_events (event_type, aggregate_id, user_id, payload)
         VALUES ('STAY_CHECKED_OUT', $1, $2, $3)`, [stay.id, userId, payload]);
+      await this.writeOperationLog(db, { user: { id: userId, role: userRole }, action: 'STAY_CHECKED_OUT',
+        entityType: 'STAY', entityId: stay.id, roomId: stay.room_id,
+        summary: 'Guest checked out', metadata: { housekeepingTaskId: taskRows[0].id } });
       return { outcome: 'OK', stay: updatedStay, housekeepingTask: taskRows[0], totalPrice: Number(stay.total_price) };
     });
   }
 
-  async transferStayRoom({ stayId, targetRoomId, reason, userId }) {
+  async transferStayRoom({ stayId, targetRoomId, reason, userId, userRole }) {
     try {
       return await this.transaction(async (db) => {
         const { rows } = await db.query(`SELECT s.*, b.id AS booking_id, b.guests, b.room_id AS booking_room_id
@@ -215,6 +221,9 @@ export class OperationsRepository {
           (room_id, stay_id, task_type, priority, status, created_by)
           VALUES ($1, $2, 'CHECKOUT_CLEAN', 'HIGH', 'PENDING', $3)
           RETURNING id, room_id, stay_id, task_type, priority, status, created_by, created_at`, [stay.room_id, stayId, userId]);
+        await this.writeOperationLog(db, { user: { id: userId, role: userRole }, action: 'STAY_ROOM_TRANSFERRED',
+          entityType: 'STAY', entityId: stayId, roomId: targetRoomId,
+          summary: 'Guest transferred to another room', metadata: { oldRoomId: stay.room_id, targetRoomId } });
         return { outcome: 'OK', stay: updated[0], oldRoomId: stay.room_id, targetRoomId,
           housekeepingTask: tasks[0] };
       });
@@ -225,9 +234,10 @@ export class OperationsRepository {
   }
 
   async getRoomOperationReadiness(db, roomId) {
-    const { rows } = await db.query(`SELECT housekeeping_status, maintenance_status
+    const { rows } = await db.query(`SELECT COALESCE(housekeeping_status, 'CLEAN') AS housekeeping_status,
+      COALESCE(maintenance_status, 'NONE') AS maintenance_status
       FROM booking.room_operation_statuses WHERE room_id = $1 FOR UPDATE`, [roomId]);
-    return rows[0] || null;
+    return rows[0] || { housekeeping_status: 'CLEAN', maintenance_status: 'NONE' };
   }
 
   async getOperationsStays({ status, search, floor }) {
@@ -243,7 +253,7 @@ export class OperationsRepository {
     return rows;
   }
 
-  async updateRoomOperationStatus(roomId, { housekeepingStatus, maintenanceStatus }, userId) {
+  async updateRoomOperationStatus(roomId, { housekeepingStatus, maintenanceStatus }, user) {
     return this.transaction(async (db) => {
       const { rowCount } = await db.query('SELECT id FROM booking.rooms WHERE id = $1', [roomId]);
       if (!rowCount) return { outcome: 'NOT_FOUND' };
@@ -255,7 +265,10 @@ export class OperationsRepository {
           maintenance_status = COALESCE($3, booking.room_operation_statuses.maintenance_status),
           updated_by = EXCLUDED.updated_by, updated_at = now()
         RETURNING room_id, housekeeping_status, maintenance_status, updated_by, updated_at`,
-      [roomId, housekeepingStatus ?? null, maintenanceStatus ?? null, userId]);
+      [roomId, housekeepingStatus ?? null, maintenanceStatus ?? null, user.id]);
+      await this.writeOperationLog(db, { user, action: 'ROOM_OPERATION_STATUS_UPDATED',
+        entityType: 'ROOM', entityId: roomId, roomId, summary: 'Room operation status updated',
+        metadata: { housekeepingStatus: housekeepingStatus ?? null, maintenanceStatus: maintenanceStatus ?? null } });
       return { outcome: 'OK', status: rows[0] };
     });
   }
@@ -275,7 +288,7 @@ export class OperationsRepository {
     return rows;
   }
 
-  async createHousekeepingTask({ roomId, taskType, priority, assignedTo, dueAt, notes, userId }) {
+  async createHousekeepingTask({ roomId, taskType, priority, assignedTo, dueAt, notes, user }) {
     return this.transaction(async (db) => {
       const { rows: rooms } = await db.query(`SELECT id, room_number, name AS room_name, floor
         FROM booking.rooms WHERE id = $1`, [roomId]);
@@ -286,13 +299,16 @@ export class OperationsRepository {
         VALUES ($1, $2, $3, 'PENDING', $4, $5, COALESCE($6, ''), $7)
         RETURNING id, room_id, stay_id, assigned_to, task_type, priority, status, notes, due_at,
           started_at, completed_at, created_by, created_at, updated_at`,
-      [roomId, taskType, priority, assignedTo ?? null, dueAt ?? null, notes ?? null, userId]);
+      [roomId, taskType, priority, assignedTo ?? null, dueAt ?? null, notes ?? null, user.id]);
+      await this.writeOperationLog(db, { user, action: 'HOUSEKEEPING_TASK_CREATED',
+        entityType: 'HOUSEKEEPING_TASK', entityId: rows[0].id, roomId,
+        summary: 'Housekeeping task created', metadata: { taskType, priority } });
       return { outcome: 'OK', task: { ...rows[0], room_number: room.room_number,
         room_name: room.room_name, floor: room.floor } };
     });
   }
 
-  async assignHousekeepingTask(taskId, changes) {
+  async assignHousekeepingTask(taskId, changes, user) {
     return this.transaction(async (db) => {
       const { rows: tasks } = await db.query(`SELECT id, status FROM booking.housekeeping_tasks
         WHERE id = $1 FOR UPDATE`, [taskId]);
@@ -315,6 +331,9 @@ export class OperationsRepository {
         hasDueAt, changes.dueAt ?? null, hasNotes, changes.notes ?? null]);
       const { rows: rooms } = await db.query(`SELECT room_number, name AS room_name, floor
         FROM booking.rooms WHERE id = $1`, [rows[0].room_id]);
+      await this.writeOperationLog(db, { user, action: 'HOUSEKEEPING_TASK_ASSIGNED', entityType: 'HOUSEKEEPING_TASK',
+        entityId: taskId, roomId: rows[0].room_id, summary: 'Housekeeping task assignment updated',
+        metadata: { assigned: hasAssignedTo, priority: hasPriority } });
       return { outcome: 'OK', task: { ...rows[0], ...rooms[0] } };
     });
   }
@@ -350,8 +369,183 @@ export class OperationsRepository {
           [task.room_id, user.id]);
         }
       }
+      await this.writeOperationLog(db, { user, action: 'HOUSEKEEPING_TASK_STATUS_UPDATED', entityType: 'HOUSEKEEPING_TASK',
+        entityId: taskId, roomId: task.room_id, summary: 'Housekeeping task status updated', metadata: { status: nextStatus } });
       return { outcome: 'OK', task: updated[0] };
     });
+  }
+
+  async listMaintenanceRequests({ status, roomId, priority }) {
+    const { rows } = await this.pool.query(`SELECT mr.*, r.room_number, r.name AS room_name, r.floor
+      FROM booking.maintenance_requests mr JOIN booking.rooms r ON r.id = mr.room_id
+      WHERE ($1::text IS NULL OR mr.status = $1) AND ($2::uuid IS NULL OR mr.room_id = $2)
+        AND ($3::text IS NULL OR mr.priority = $3)
+      ORDER BY CASE mr.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END,
+        mr.created_at DESC`, [status ?? null, roomId ?? null, priority ?? null]);
+    return rows;
+  }
+
+  async createMaintenanceRequest(input, user) {
+    return this.transaction(async (db) => {
+      const { rows: rooms } = await db.query('SELECT id FROM booking.rooms WHERE id = $1 FOR UPDATE', [input.roomId]);
+      if (!rooms[0]) return { outcome: 'ROOM_NOT_FOUND' };
+      const { rows } = await db.query(`INSERT INTO booking.maintenance_requests
+        (room_id, title, description, priority, status, block_start_date, block_end_date, reported_by)
+        VALUES ($1, $2, $3, $4, 'OPEN', $5, $6, $7) RETURNING *`,
+      [input.roomId, input.title, input.description ?? '', input.priority, input.blockStartDate ?? null,
+        input.blockEndDate ?? null, user.id]);
+      await db.query(`INSERT INTO booking.room_operation_statuses (room_id, maintenance_status, updated_by, updated_at)
+        VALUES ($1, 'NEEDED', $2, now()) ON CONFLICT (room_id) DO UPDATE
+        SET maintenance_status = CASE WHEN booking.room_operation_statuses.maintenance_status = 'IN_PROGRESS'
+          THEN 'IN_PROGRESS' ELSE 'NEEDED' END, updated_by = EXCLUDED.updated_by, updated_at = now()`, [input.roomId, user.id]);
+      await this.writeOperationLog(db, { user, action: 'MAINTENANCE_CREATED', entityType: 'MAINTENANCE_REQUEST',
+        entityId: rows[0].id, roomId: input.roomId, summary: 'Maintenance request created', metadata: { priority: input.priority } });
+      return { outcome: 'OK', request: rows[0] };
+    });
+  }
+
+  async updateMaintenanceRequest(id, changes, user) {
+    return this.transaction(async (db) => {
+      const { rows } = await db.query('SELECT * FROM booking.maintenance_requests WHERE id = $1 FOR UPDATE', [id]);
+      const current = rows[0];
+      if (!current) return { outcome: 'NOT_FOUND' };
+      const blockStartDate = changes.blockStartDate === undefined ? current.block_start_date : changes.blockStartDate;
+      const blockEndDate = changes.blockEndDate === undefined ? current.block_end_date : changes.blockEndDate;
+      if (blockStartDate && blockEndDate && blockEndDate <= blockStartDate) return { outcome: 'INVALID_DATES' };
+      const { rows: updated } = await db.query(`UPDATE booking.maintenance_requests SET status = $2,
+        block_start_date = $3, block_end_date = $4,
+        resolved_by = CASE WHEN $2 = 'RESOLVED' THEN $5 WHEN $2 IN ('OPEN', 'IN_PROGRESS') THEN NULL ELSE resolved_by END,
+        resolved_at = CASE WHEN $2 = 'RESOLVED' THEN now() WHEN $2 IN ('OPEN', 'IN_PROGRESS') THEN NULL ELSE resolved_at END,
+        updated_at = now() WHERE id = $1 RETURNING *`, [id, changes.status, blockStartDate, blockEndDate, user.id]);
+      const { rows: active } = await db.query(`SELECT
+        bool_or(status = 'IN_PROGRESS') AS has_in_progress, count(*)::int AS open_count
+        FROM booking.maintenance_requests WHERE room_id = $1 AND status IN ('OPEN', 'IN_PROGRESS')`, [current.room_id]);
+      const maintenanceStatus = active[0].has_in_progress ? 'IN_PROGRESS' : active[0].open_count ? 'NEEDED' : 'NONE';
+      await db.query(`INSERT INTO booking.room_operation_statuses (room_id, maintenance_status, updated_by, updated_at)
+        VALUES ($1, $2, $3, now()) ON CONFLICT (room_id) DO UPDATE
+        SET maintenance_status = EXCLUDED.maintenance_status, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+      [current.room_id, maintenanceStatus, user.id]);
+      await this.writeOperationLog(db, { user, action: 'MAINTENANCE_STATUS_UPDATED', entityType: 'MAINTENANCE_REQUEST',
+        entityId: id, roomId: current.room_id, summary: 'Maintenance request status updated', metadata: { status: changes.status } });
+      return { outcome: 'OK', request: updated[0] };
+    });
+  }
+
+  async listStayRequests({ status, category, roomId, bookingId, userId, includeUser = false }) {
+    const userColumn = includeUser ? ', sr.user_id' : '';
+    const { rows } = await this.pool.query(`SELECT sr.id, sr.stay_id, sr.booking_id, sr.room_id, sr.category,
+      sr.title, sr.notes, sr.status, sr.handled_by, sr.handled_at, sr.created_at, sr.updated_at,
+      b.booking_code, r.room_number, r.name AS room_name, r.floor${userColumn}
+      FROM booking.stay_requests sr JOIN booking.bookings b ON b.id = sr.booking_id
+      JOIN booking.rooms r ON r.id = sr.room_id
+      WHERE ($1::text IS NULL OR sr.status = $1) AND ($2::text IS NULL OR sr.category = $2)
+        AND ($3::uuid IS NULL OR sr.room_id = $3) AND ($4::uuid IS NULL OR sr.booking_id = $4)
+        AND ($5::text IS NULL OR sr.user_id = $5)
+      ORDER BY sr.created_at DESC`, [status ?? null, category ?? null, roomId ?? null, bookingId ?? null, userId ?? null]);
+    return rows;
+  }
+
+  async createStayRequest({ bookingId, userId, category, title, notes }) {
+    return this.transaction(async (db) => {
+      const { rows: bookings } = await db.query(`SELECT id, user_id, room_id FROM booking.bookings WHERE id = $1 FOR UPDATE`, [bookingId]);
+      const booking = bookings[0];
+      if (!booking) return { outcome: 'BOOKING_NOT_FOUND' };
+      if (booking.user_id !== userId) return { outcome: 'FORBIDDEN' };
+      const { rows: stays } = await db.query(`SELECT id FROM booking.stays WHERE booking_id = $1 AND status = 'CHECKED_IN'
+        ORDER BY checked_in_at DESC LIMIT 1 FOR UPDATE`, [bookingId]);
+      if (!stays[0]) return { outcome: 'NO_ACTIVE_STAY' };
+      const { rows } = await db.query(`INSERT INTO booking.stay_requests
+        (stay_id, booking_id, room_id, user_id, category, title, notes)
+        VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [stays[0].id, bookingId, booking.room_id, userId, category, title, notes ?? '']);
+      await this.writeOperationLog(db, { user: { id: userId, role: 'CUSTOMER' }, action: 'STAY_REQUEST_CREATED',
+        entityType: 'STAY_REQUEST', entityId: rows[0].id, roomId: booking.room_id,
+        summary: 'Guest stay request created', metadata: { category } });
+      return { outcome: 'OK', request: rows[0] };
+    });
+  }
+
+  async updateStayRequestStatus(id, status, user) {
+    return this.transaction(async (db) => {
+      const { rows } = await db.query('SELECT id, room_id, status FROM booking.stay_requests WHERE id = $1 FOR UPDATE', [id]);
+      const current = rows[0];
+      if (!current) return { outcome: 'NOT_FOUND' };
+      const allowed = { PENDING: ['IN_PROGRESS', 'CANCELLED'], IN_PROGRESS: ['COMPLETED', 'CANCELLED'] };
+      if (!allowed[current.status]?.includes(status)) return { outcome: 'INVALID_TRANSITION', currentStatus: current.status };
+      const { rows: updated } = await db.query(`UPDATE booking.stay_requests SET status = $2, handled_by = $3,
+        handled_at = now(), updated_at = now() WHERE id = $1 RETURNING *`, [id, status, user.id]);
+      await this.writeOperationLog(db, { user, action: 'STAY_REQUEST_STATUS_UPDATED', entityType: 'STAY_REQUEST',
+        entityId: id, roomId: current.room_id, summary: 'Stay request status updated', metadata: { status } });
+      return { outcome: 'OK', request: updated[0] };
+    });
+  }
+
+  async getRoomUsageAnalytics({ startDate, endDate }) {
+    const { rows: summaryRows } = await this.pool.query(`WITH period AS (
+        SELECT $1::date AS start_date, $2::date AS end_date
+      ), active_rooms AS (SELECT * FROM booking.rooms WHERE active = true),
+      period_usage AS (SELECT COALESCE(sum(LEAST(b.check_out_date, p.end_date) - GREATEST(b.check_in_date, p.start_date)), 0)::int AS nights
+        FROM booking.bookings b CROSS JOIN period p WHERE b.status = 'CONFIRMED'
+          AND b.check_in_date < p.end_date AND b.check_out_date > p.start_date),
+      current_occupancy AS (SELECT count(DISTINCT s.room_id)::int AS count FROM booking.stays s
+        JOIN active_rooms r ON r.id = s.room_id WHERE s.status = 'CHECKED_IN'),
+      vacant AS (SELECT count(*)::int AS count FROM active_rooms r
+        WHERE NOT EXISTS (SELECT 1 FROM booking.stays s WHERE s.room_id = r.id AND s.status = 'CHECKED_IN')
+          AND NOT EXISTS (SELECT 1 FROM booking.room_operation_statuses ros
+            WHERE ros.room_id = r.id AND ros.maintenance_status = 'IN_PROGRESS')
+          AND NOT EXISTS (SELECT 1 FROM booking.maintenance_requests mr
+            WHERE mr.room_id = r.id AND mr.status = 'IN_PROGRESS')),
+      maintenance AS (SELECT count(DISTINCT r.id)::int AS count FROM active_rooms r
+        LEFT JOIN booking.room_operation_statuses ros ON ros.room_id = r.id
+        WHERE ros.maintenance_status = 'IN_PROGRESS' OR EXISTS (SELECT 1 FROM booking.maintenance_requests mr
+          WHERE mr.room_id = r.id AND mr.status = 'IN_PROGRESS'))
+      SELECT (SELECT count(*)::int FROM active_rooms) AS active_rooms, current_occupancy.count AS occupied_rooms,
+        maintenance.count AS maintenance_rooms, period_usage.nights AS total_used_nights,
+        vacant.count AS vacant_rooms,
+        CASE WHEN (SELECT count(*) FROM active_rooms) = 0 OR $2::date <= $1::date THEN 0
+          ELSE round(period_usage.nights::numeric * 100 / ((SELECT count(*) FROM active_rooms) * ($2::date - $1::date)), 2) END AS occupancy_rate
+      FROM current_occupancy, maintenance, period_usage, vacant`, [startDate, endDate]);
+    const [floorResult, typeResult] = await Promise.all([
+      this.pool.query(`SELECT r.floor, count(DISTINCT r.id)::int AS active_rooms,
+        COALESCE(sum(GREATEST(0, LEAST(b.check_out_date, $2::date) - GREATEST(b.check_in_date, $1::date))), 0)::int AS used_nights
+        FROM booking.rooms r LEFT JOIN booking.bookings b ON b.room_id = r.id AND b.status = 'CONFIRMED'
+          AND b.check_in_date < $2::date AND b.check_out_date > $1::date
+        WHERE r.active = true GROUP BY r.floor ORDER BY r.floor NULLS LAST`, [startDate, endDate]),
+      this.pool.query(`SELECT r.room_type, count(DISTINCT r.id)::int AS active_rooms,
+        COALESCE(sum(GREATEST(0, LEAST(b.check_out_date, $2::date) - GREATEST(b.check_in_date, $1::date))), 0)::int AS used_nights
+        FROM booking.rooms r LEFT JOIN booking.bookings b ON b.room_id = r.id AND b.status = 'CONFIRMED'
+          AND b.check_in_date < $2::date AND b.check_out_date > $1::date
+        WHERE r.active = true GROUP BY r.room_type ORDER BY r.room_type`, [startDate, endDate])
+    ]);
+    return { ...summaryRows[0], startDate, endDate,
+      byFloor: floorResult.rows, byRoomType: typeResult.rows };
+  }
+
+  async listOperationLogs({ action, entityType, roomId, startDate, endDate, page, limit }) {
+    const offset = (page - 1) * limit;
+    const [countResult, pageResult] = await Promise.all([
+      this.pool.query(`SELECT count(*)::int AS total FROM booking.operation_logs
+        WHERE ($1::text IS NULL OR action = $1) AND ($2::text IS NULL OR entity_type = $2)
+          AND ($3::uuid IS NULL OR room_id = $3) AND ($4::date IS NULL OR created_at >= $4::date)
+          AND ($5::date IS NULL OR created_at < ($5::date + 1))`,
+      [action ?? null, entityType ?? null, roomId ?? null, startDate ?? null, endDate ?? null]),
+      this.pool.query(`SELECT id, actor_id, actor_role, action, entity_type, entity_id,
+      room_id, summary, metadata, created_at
+      FROM booking.operation_logs WHERE ($1::text IS NULL OR action = $1)
+        AND ($2::text IS NULL OR entity_type = $2) AND ($3::uuid IS NULL OR room_id = $3)
+        AND ($4::date IS NULL OR created_at >= $4::date)
+        AND ($5::date IS NULL OR created_at < ($5::date + 1))
+      ORDER BY created_at DESC, id DESC LIMIT $6 OFFSET $7`,
+    [action ?? null, entityType ?? null, roomId ?? null, startDate ?? null, endDate ?? null, limit, offset])
+    ]);
+    return { data: pageResult.rows, meta: { page, limit, total: countResult.rows[0].total } };
+  }
+
+  async writeOperationLog(db, { user, action, entityType, entityId, roomId = null, summary, metadata = {} }) {
+    await db.query(`INSERT INTO booking.operation_logs
+      (actor_id, actor_role, action, entity_type, entity_id, room_id, summary, metadata)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
+    [user.id, user.role, action, entityType, String(entityId), roomId, summary, JSON.stringify(metadata)]);
   }
 
   async transaction(work) {

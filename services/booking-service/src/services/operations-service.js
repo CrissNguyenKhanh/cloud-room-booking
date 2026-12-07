@@ -1,10 +1,38 @@
 import { ApiError } from '../utils/errors.js';
-import { MAX_NIGHTS, nightsBetween, todayInVietnam } from '../utils/stay.js';
+import { MAX_NIGHTS, addDays, nightsBetween, todayInVietnam } from '../utils/stay.js';
 
 const transitions = { PENDING: ['IN_PROGRESS', 'CANCELLED'], IN_PROGRESS: ['COMPLETED', 'CANCELLED'] };
 
 export class OperationsService {
   constructor(repository, bookingService) { this.repository = repository; this.bookingService = bookingService; }
+  listMaintenanceRequests(filters) { return this.repository.listMaintenanceRequests(filters); }
+  async createMaintenanceRequest(payload, user) {
+    const result = await this.repository.createMaintenanceRequest(payload, user);
+    if (result.outcome === 'ROOM_NOT_FOUND') throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng');
+    return result.request;
+  }
+  async updateMaintenanceRequest(id, changes, user) {
+    const result = await this.repository.updateMaintenanceRequest(id, changes, user);
+    if (result.outcome === 'NOT_FOUND') throw new ApiError(404, 'MAINTENANCE_NOT_FOUND', 'Không tìm thấy yêu cầu bảo trì');
+    if (result.outcome === 'INVALID_DATES') throw new ApiError(400, 'VALIDATION_ERROR', 'Ngày kết thúc phải sau ngày bắt đầu');
+    return result.request;
+  }
+  listStayRequests(filters, _user) { return this.repository.listStayRequests(filters); }
+  async updateStayRequestStatus(id, status, user) {
+    const result = await this.repository.updateStayRequestStatus(id, status, user);
+    if (result.outcome === 'NOT_FOUND') throw new ApiError(404, 'STAY_REQUEST_NOT_FOUND', 'Không tìm thấy yêu cầu lưu trú');
+    if (result.outcome === 'INVALID_TRANSITION') throw new ApiError(409, 'INVALID_STATUS_TRANSITION', `Không thể chuyển từ ${result.currentStatus} sang ${status}`);
+    return result.request;
+  }
+  async getRoomUsageAnalytics(query) {
+    const today = todayInVietnam();
+    const startDate = query.startDate ?? today;
+    const endDate = query.endDate ?? addDays(startDate, 30);
+    const days = nightsBetween(startDate, endDate);
+    if (days < 1 || days > 90) throw new ApiError(400, 'VALIDATION_ERROR', 'Khoảng thống kê phải từ 1 đến 90 ngày');
+    return this.repository.getRoomUsageAnalytics({ startDate, endDate });
+  }
+  listOperationLogs(filters) { return this.repository.listOperationLogs(filters); }
   async createWalkInBooking(payload, user, idempotencyKey) {
     if (payload.check_in_date < todayInVietnam()) throw new ApiError(400, 'VALIDATION_ERROR', 'Ngày nhận phòng không được ở quá khứ');
     const nights = nightsBetween(payload.check_in_date, payload.check_out_date);
@@ -14,7 +42,7 @@ export class OperationsService {
     return result;
   }
   async transferStayRoom(payload, user) {
-    const result = await this.repository.transferStayRoom({ ...payload, userId: user.id });
+    const result = await this.repository.transferStayRoom({ ...payload, userId: user.id, userRole: user.role });
     const errors = {
       STAY_NOT_FOUND: [404, 'STAY_NOT_FOUND', 'Không tìm thấy kỳ lưu trú'],
       STAY_NOT_CHECKED_IN: [409, 'STAY_NOT_CHECKED_IN', 'Kỳ lưu trú không ở trạng thái CHECKED_IN'],
@@ -28,12 +56,12 @@ export class OperationsService {
   getReceptionOverview(date = todayInVietnam()) { return this.repository.getReceptionOverview(date); }
   listHousekeepingTasks(filters) { return this.repository.listHousekeepingTasks(filters); }
   async createHousekeepingTask(payload, user) {
-    const result = await this.repository.createHousekeepingTask({ ...payload, userId: user.id });
+    const result = await this.repository.createHousekeepingTask({ ...payload, user });
     if (result.outcome === 'ROOM_NOT_FOUND') throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng');
     return result.task;
   }
-  async assignHousekeepingTask(taskId, changes) {
-    const result = await this.repository.assignHousekeepingTask(taskId, changes);
+  async assignHousekeepingTask(taskId, changes, user) {
+    const result = await this.repository.assignHousekeepingTask(taskId, changes, user);
     if (result.outcome === 'NOT_FOUND') throw new ApiError(404, 'TASK_NOT_FOUND', 'Không tìm thấy nhiệm vụ buồng phòng');
     if (result.outcome === 'TASK_CLOSED') throw new ApiError(409, 'TASK_CLOSED', 'Không thể phân công lại nhiệm vụ đã đóng');
     return result.task;
@@ -49,7 +77,7 @@ export class OperationsService {
   getOperationsArrivals(filters) { return this.repository.getOperationsArrivals(filters); }
   getOperationsDepartures(filters) { return this.repository.getOperationsDepartures(filters); }
   async checkInStay({ bookingId, bookingCode, notes }, user) {
-    const result = await this.repository.checkInStay({ bookingId, bookingCode, notes, userId: user.id, date: todayInVietnam() });
+    const result = await this.repository.checkInStay({ bookingId, bookingCode, notes, userId: user.id, userRole: user.role, date: todayInVietnam() });
     const errors = {
       BOOKING_NOT_FOUND: [404, 'BOOKING_NOT_FOUND', 'Không tìm thấy booking'],
       BOOKING_NOT_CONFIRMED: [409, 'BOOKING_NOT_CONFIRMED', 'Booking không ở trạng thái CONFIRMED'],
@@ -63,7 +91,7 @@ export class OperationsService {
     return result;
   }
   async checkOutStay(stayId, { notes }, user) {
-    const result = await this.repository.checkOutStay({ stayId, userId: user.id, notes });
+    const result = await this.repository.checkOutStay({ stayId, userId: user.id, userRole: user.role, notes });
     if (result.outcome === 'STAY_NOT_FOUND') throw new ApiError(404, 'STAY_NOT_FOUND', 'Không tìm thấy kỳ lưu trú');
     if (result.outcome === 'STAY_NOT_CHECKED_IN') throw new ApiError(409, 'STAY_NOT_CHECKED_IN', 'Kỳ lưu trú không ở trạng thái CHECKED_IN');
     return result;
@@ -73,7 +101,7 @@ export class OperationsService {
     if (user.role === 'HOUSEKEEPING' && payload.maintenanceStatus && payload.maintenanceStatus !== 'NEEDED') {
       throw new ApiError(403, 'FORBIDDEN', 'Buồng phòng chỉ được báo bảo trì ở trạng thái NEEDED');
     }
-    const result = await this.repository.updateRoomOperationStatus(roomId, payload, user.id);
+    const result = await this.repository.updateRoomOperationStatus(roomId, payload, user);
     if (result.outcome === 'NOT_FOUND') throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng');
     return result.status;
   }

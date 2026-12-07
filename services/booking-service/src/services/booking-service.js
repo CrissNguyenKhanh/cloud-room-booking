@@ -93,6 +93,9 @@ export class BookingService {
           throw new ApiError(400, 'GUESTS_EXCEED_CAPACITY', 'Số khách vượt quá sức chứa của phòng');
         }
 
+        if (await this.repository.hasMaintenanceConflict(db, room.id, payload.check_in_date, payload.check_out_date)) {
+          throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Room is blocked for maintenance during these dates');
+        }
         const nights = nightsBetween(payload.check_in_date, payload.check_out_date);
         const bookingCode = `BK-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
         const booking = await this.repository.insertBooking(db, {
@@ -156,6 +159,9 @@ export class BookingService {
         const room = await this.repository.findActiveRoom(db, payload.room_id);
         if (!room) throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng đang hoạt động');
         if (payload.guests > room.capacity) throw new ApiError(400, 'GUESTS_EXCEED_CAPACITY', 'Số khách vượt quá sức chứa của phòng');
+        if (await this.repository.hasMaintenanceConflict(db, room.id, payload.check_in_date, payload.check_out_date)) {
+          throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Room is blocked for maintenance during these dates');
+        }
         const nights = nightsBetween(payload.check_in_date, payload.check_out_date);
         const booking = await this.repository.insertBooking(db, {
           roomId: payload.room_id, userId: user.id, checkInDate: payload.check_in_date, checkOutDate: payload.check_out_date,
@@ -167,6 +173,9 @@ export class BookingService {
           userId: user.id, payload: { booking_id: booking.id, booking_code: booking.booking_code, room_id: booking.room_id,
             room_name: booking.room_name, check_in_date: booking.check_in_date, check_out_date: booking.check_out_date,
             guests: booking.guests, nights: booking.nights, total_price: booking.total_price } });
+        await this.repository.writeOperationLog(db, { actorId: user.id, actorRole: user.role,
+          action: 'WALK_IN_BOOKING_CREATED', entityType: 'BOOKING', entityId: booking.id, roomId: room.id,
+          summary: 'Walk-in booking created', metadata: { checkInNow: payload.check_in_now === true } });
         let stay = null;
         if (payload.check_in_now) {
           const readiness = await this.repository.getRoomReadiness(db, room.id);

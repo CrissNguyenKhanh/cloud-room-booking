@@ -31,6 +31,8 @@ export function createRoutes({ controller, mediaController, operationsController
   // ----- Booking: khách đã đăng nhập -----
   router.post('/api/v1/bookings', auth, asyncHandler(controller.createBooking));
   router.get('/api/v1/bookings/me', auth, asyncHandler(controller.myBookings));
+  router.post('/api/v1/bookings/:bookingId/stay-requests', auth, asyncHandler(controller.createStayRequest));
+  router.get('/api/v1/bookings/:bookingId/stay-requests', auth, asyncHandler(controller.myStayRequests));
   router.get('/api/v1/bookings/:id', auth, asyncHandler(controller.getMyBooking));
   router.post('/api/v1/bookings/:id/cancel', auth, asyncHandler(controller.cancelMine));
 
@@ -49,6 +51,13 @@ export function createRoutes({ controller, mediaController, operationsController
   router.get('/api/v1/operations/stays', ...receptionRoles, asyncHandler(operationsController.operationsStays));
   router.post('/api/v1/operations/walk-in-bookings', ...receptionRoles, asyncHandler(operationsController.createWalkInBooking));
   router.post('/api/v1/operations/stays/:stayId/transfer', ...receptionRoles, asyncHandler(operationsController.transferStayRoom));
+  router.get('/api/v1/operations/maintenance', ...operationsRoomReaders, asyncHandler(operationsController.listMaintenanceRequests));
+  router.post('/api/v1/operations/maintenance', ...housekeepingRoles, asyncHandler(operationsController.createMaintenanceRequest));
+  router.patch('/api/v1/operations/maintenance/:id/status', ...housekeepingManagers, asyncHandler(operationsController.updateMaintenanceRequestStatus));
+  router.get('/api/v1/operations/stay-requests', ...operationsRoomReaders, asyncHandler(operationsController.listStayRequests));
+  router.patch('/api/v1/operations/stay-requests/:id/status', ...operationsRoomReaders, asyncHandler(operationsController.updateStayRequestStatus));
+  router.get('/api/v1/operations/analytics/room-usage', ...receptionRoles, asyncHandler(operationsController.roomUsageAnalytics));
+  router.get('/api/v1/operations/logs', ...housekeepingManagers, asyncHandler(operationsController.operationLogs));
 
   // ----- Admin: quản lý phòng -----
   router.post('/api/v1/admin/rooms', ...admin, asyncHandler(controller.createRoom));

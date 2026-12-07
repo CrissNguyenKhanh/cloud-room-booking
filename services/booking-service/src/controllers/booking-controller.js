@@ -123,6 +123,8 @@ const cancelSchema = z.object({
 const adminCancelSchema = z.object({
   reason: reasonField
 }).strict();
+const stayRequestBody = z.object({ category: z.enum(['AMENITIES', 'CLEANING', 'MAINTENANCE', 'LATE_CHECKOUT', 'OTHER']),
+  title: z.string().trim().min(2).max(160), notes: z.string().max(2000).optional() }).strict();
 
 const roomCreateSchema = z.object({
   room_number: z.string().trim().min(1).max(20),
@@ -238,6 +240,23 @@ export function createBookingController({ bookingService, repository, dispatcher
           req.user
         )
       }),
+
+    createStayRequest: async (req, res) => {
+      const bookingId = uuid.parse(req.params.bookingId);
+      const input = stayRequestBody.parse(req.body);
+      const result = await repository.createStayRequest({ bookingId, user: req.user, ...input });
+      if (result.outcome === 'BOOKING_NOT_FOUND') throw new ApiError(404, 'BOOKING_NOT_FOUND', 'Không tìm thấy booking');
+      if (result.outcome === 'FORBIDDEN') throw new ApiError(403, 'FORBIDDEN', 'Bạn không có quyền với booking này');
+      if (result.outcome === 'NO_ACTIVE_STAY') throw new ApiError(409, 'STAY_NOT_CHECKED_IN', 'Booking chưa check-in hoặc kỳ lưu trú đã kết thúc');
+      res.status(201).json({ data: result.request });
+    },
+
+    myStayRequests: async (req, res) => {
+      const bookingId = uuid.parse(req.params.bookingId);
+      const booking = await repository.getBookingView(repository.pool, bookingId);
+      if (!booking || booking.user_id !== req.user.id) throw new ApiError(404, 'BOOKING_NOT_FOUND', 'Không tìm thấy booking');
+      res.json({ data: await repository.listMyStayRequests(bookingId, req.user.id) });
+    },
 
     cancelMine: async (req, res) => {
       const result = await bookingService.cancel(

@@ -61,6 +61,26 @@ const staysQuery = z.object({ status: z.enum(['CHECKED_IN', 'CHECKED_OUT', 'ALL'
 const walkInBody = z.object({ roomId: z.uuid(), checkInDate: z.iso.date(), checkOutDate: z.iso.date(),
   guests: z.number().int().min(1).max(20), notes: z.string().max(2000).optional(), checkInNow: z.boolean().default(false) }).strict();
 const transferBody = z.object({ targetRoomId: z.uuid(), reason: z.string().trim().min(1).max(2000) }).strict();
+const maintenanceQuery = z.object({ status: z.enum(['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CANCELLED']).optional(),
+  roomId: z.uuid().optional(), priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).optional() }).strict();
+const maintenanceBody = z.object({ roomId: z.uuid(), title: z.string().trim().min(2).max(160),
+  description: z.string().max(4000).optional(), priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).default('NORMAL'),
+  blockStartDate: z.iso.date().optional(), blockEndDate: z.iso.date().optional() }).strict()
+  .refine((value) => !value.blockStartDate || !value.blockEndDate || value.blockEndDate > value.blockStartDate,
+    { path: ['blockEndDate'], message: 'blockEndDate must be after blockStartDate' });
+const maintenanceStatusBody = z.object({ status: z.enum(['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CANCELLED']),
+  blockStartDate: z.iso.date().nullable().optional(), blockEndDate: z.iso.date().nullable().optional() }).strict()
+  .refine((value) => !value.blockStartDate || !value.blockEndDate || value.blockEndDate > value.blockStartDate,
+    { path: ['blockEndDate'], message: 'blockEndDate must be after blockStartDate' });
+const stayRequestQuery = z.object({ status: z.enum(['PENDING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']).optional(),
+  category: z.enum(['AMENITIES', 'CLEANING', 'MAINTENANCE', 'LATE_CHECKOUT', 'OTHER']).optional(), roomId: z.uuid().optional() }).strict();
+const stayRequestStatusBody = z.object({ status: z.enum(['IN_PROGRESS', 'COMPLETED', 'CANCELLED']) }).strict();
+const analyticsQuery = z.object({ startDate: z.iso.date().optional(), endDate: z.iso.date().optional() }).strict();
+const logsQuery = z.object({ action: z.string().trim().min(1).max(100).optional(), entityType: z.string().trim().min(1).max(100).optional(),
+  roomId: z.uuid().optional(), startDate: z.iso.date().optional(), endDate: z.iso.date().optional(),
+  page: z.coerce.number().int().min(1).default(1), limit: z.coerce.number().int().min(1).max(100).default(20) }).strict()
+  .refine((value) => !value.startDate || !value.endDate || value.endDate >= value.startDate,
+    { path: ['endDate'], message: 'endDate must not precede startDate' });
 
 export function createOperationsController({ service }) {
   return {
@@ -81,7 +101,7 @@ export function createOperationsController({ service }) {
       const payload = assignBody.parse(req.body);
       const changes = { ...payload };
       if (Object.hasOwn(changes, 'assignedTo')) changes.assignedTo = changes.assignedTo?.trim() || null;
-      res.json({ data: await service.assignHousekeepingTask(taskId.parse(req.params.taskId), changes) });
+      res.json({ data: await service.assignHousekeepingTask(taskId.parse(req.params.taskId), changes, req.user) });
     },
     updateHousekeepingTaskStatus: async (req, res) => {
       const data = await service.updateHousekeepingTaskStatus(taskId.parse(req.params.taskId), statusBody.parse(req.body).status, req.user);
@@ -145,5 +165,25 @@ export function createOperationsController({ service }) {
       const input = transferBody.parse(req.body);
       res.json({ data: await service.transferStayRoom({ stayId, targetRoomId: input.targetRoomId, reason: input.reason }, req.user) });
     },
+    listMaintenanceRequests: async (req, res) => res.json({ data: await service.listMaintenanceRequests(maintenanceQuery.parse(req.query)) }),
+    createMaintenanceRequest: async (req, res) => {
+      const input = maintenanceBody.parse(req.body);
+      if (req.user.role === 'HOUSEKEEPING' && (input.blockStartDate || input.blockEndDate)) {
+        throw new ApiError(403, 'FORBIDDEN', 'Housekeeping cannot block room availability');
+      }
+      const result = await service.createMaintenanceRequest(input, req.user);
+      res.status(201).json({ data: result });
+    },
+    updateMaintenanceRequestStatus: async (req, res) => {
+      const id = z.uuid().parse(req.params.id);
+      res.json({ data: await service.updateMaintenanceRequest(id, maintenanceStatusBody.parse(req.body), req.user) });
+    },
+    listStayRequests: async (req, res) => res.json({ data: await service.listStayRequests(stayRequestQuery.parse(req.query), req.user) }),
+    updateStayRequestStatus: async (req, res) => {
+      const id = z.uuid().parse(req.params.id);
+      res.json({ data: await service.updateStayRequestStatus(id, stayRequestStatusBody.parse(req.body).status, req.user) });
+    },
+    roomUsageAnalytics: async (req, res) => res.json({ data: await service.getRoomUsageAnalytics(analyticsQuery.parse(req.query)) }),
+    operationLogs: async (req, res) => res.json(await service.listOperationLogs(logsQuery.parse(req.query))),
   };
 }
