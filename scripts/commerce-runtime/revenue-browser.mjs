@@ -110,7 +110,7 @@ export async function verifyRevenueBrowser({ browser, login, primary, sql, pageW
       assert.equal(filtered.name, 'cloudstay-thuc-thu-mock-2002-01-01-to-2002-01-04.csv');
       assert.match(filtered.text, /"2002-01-03","2002-01-04",0,1200000,-1200000,0,1,0/u);
       assert.doesNotMatch(filtered.text, /email|idempotency|provider_transaction|9007199254740995/u);
-      const scrollArea = page.getByRole('region', { name:'Bảng đối chiếu theo kỳ' });
+      const scrollArea = page.locator('.revenue-table');
       assert.ok(await scrollArea.evaluate((element) => element.scrollWidth > element.clientWidth));
       await page.getByText('Cuộn bảng để xem thực thu và số giao dịch.').waitFor();
       await page.screenshot({path:join(evidence,'revenue-mobile.png'),fullPage:true});
