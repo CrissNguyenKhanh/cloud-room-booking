@@ -53,7 +53,7 @@ async function seedRevenue(pool, room, owner, staff, serviceId) {
     await db.query(`
       INSERT INTO booking.promotions(id,name,discount_type,discount_value,min_amount,starts_at,ends_at,active,
         visibility,requires_membership,updated_by)
-      VALUES ($1,'Revenue fixture','FIXED_VND',200000,0,'2001-12-01','2002-02-01',true,'PUBLIC',false,$2)`, [promotion, staff]);
+      VALUES ($1,'Revenue fixture','FIXED_VND',200000,0,'2001-12-01',clock_timestamp() + interval '1 hour',true,'PUBLIC',false,$2)`, [promotion, staff]);
     const paid = '2001-12-31T17:00:00Z', dayTwo = '2002-01-01T17:01:00Z';
     const prior = '2001-12-31T16:59:59Z', dayThree = '2002-01-02T17:00:00Z', end = '2002-01-03T17:00:00Z';
     const discounted = await insertBooking(db, room, owner, { at: paid, amount: '800000', offset: 0, roomPrice: 1000000, promotion });
@@ -87,6 +87,9 @@ async function seedRevenue(pool, room, owner, staff, serviceId) {
       await insertPayment(db, booking, owner, amount, largeAt);
     }
     await db.query('COMMIT');
+    // The deferred booking trigger validates campaign eligibility against wall time.
+    // Archive the lab campaign after commit so the live catalog sees no extra option.
+    await db.query('UPDATE booking.promotions SET active=false WHERE id=$1', [promotion]);
     return { sameDayPayment, priorPayment };
   } catch (error) {
     await db.query('ROLLBACK');

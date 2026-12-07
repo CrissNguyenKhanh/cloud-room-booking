@@ -36,6 +36,7 @@ export async function verifyRevenueBrowser({ browser, login, primary, sql, pageW
   try {
     await runCase(['013/TC-05'], 'Chromium ADMIN opens Commerce report, changes period and corroborates cash, invoices and service fees', async () => {
       await login(page, 'staff@example.test');
+      await page.goto(primary + '/');
       await page.locator('.account-menu__trigger').click();
       const done = response();
       await page.getByRole('link', { name:'Thực thu MOCK', exact:true }).click();

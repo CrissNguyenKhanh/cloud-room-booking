@@ -124,11 +124,5 @@ jobs:
             runtime-evidence/revenue-mobile.png
             runtime-evidence/revenue-filters.png
             runtime-evidence/revenue-reconciliation.png
-            runtime-evidence/promo-staff.png
-            runtime-evidence/promo-checkout-before-mobile.png
-            runtime-evidence/promo-checkout-mobile.png
-            runtime-evidence/promo-membership.png
-            runtime-evidence/promo-billing.png
-            runtime-evidence/promo-invoice.png
           retention-days: 30
           if-no-files-found: error
