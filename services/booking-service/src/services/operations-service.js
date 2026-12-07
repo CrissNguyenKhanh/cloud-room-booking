@@ -98,8 +98,8 @@ export class OperationsService {
   }
   getOperationsStays(filters) { return this.repository.getOperationsStays(filters); }
   async updateRoomOperationStatus(roomId, payload, user) {
-    if (user.role === 'HOUSEKEEPING' && payload.maintenanceStatus && payload.maintenanceStatus !== 'NEEDED') {
-      throw new ApiError(403, 'FORBIDDEN', 'Buồng phòng chỉ được báo bảo trì ở trạng thái NEEDED');
+    if (user.role === 'HOUSEKEEPING' && payload.maintenanceStatus) {
+      throw new ApiError(403, 'FORBIDDEN', 'Buồng phòng không có quyền báo bảo trì');
     }
     const result = await this.repository.updateRoomOperationStatus(roomId, payload, user);
     if (result.outcome === 'NOT_FOUND') throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng');

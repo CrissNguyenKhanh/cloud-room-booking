@@ -52,7 +52,7 @@ export function createRoutes({ controller, mediaController, operationsController
   router.post('/api/v1/operations/walk-in-bookings', ...receptionRoles, asyncHandler(operationsController.createWalkInBooking));
   router.post('/api/v1/operations/stays/:stayId/transfer', ...receptionRoles, asyncHandler(operationsController.transferStayRoom));
   router.get('/api/v1/operations/maintenance', ...operationsRoomReaders, asyncHandler(operationsController.listMaintenanceRequests));
-  router.post('/api/v1/operations/maintenance', ...housekeepingRoles, asyncHandler(operationsController.createMaintenanceRequest));
+  router.post('/api/v1/operations/maintenance', ...housekeepingManagers, asyncHandler(operationsController.createMaintenanceRequest));
   router.patch('/api/v1/operations/maintenance/:id/status', ...housekeepingManagers, asyncHandler(operationsController.updateMaintenanceRequestStatus));
   router.get('/api/v1/operations/stay-requests', ...operationsRoomReaders, asyncHandler(operationsController.listStayRequests));
   router.patch('/api/v1/operations/stay-requests/:id/status', ...operationsRoomReaders, asyncHandler(operationsController.updateStayRequestStatus));

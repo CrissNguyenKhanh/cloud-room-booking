@@ -531,13 +531,15 @@ export class OperationsRepository {
           AND ($3::uuid IS NULL OR room_id = $3) AND ($4::date IS NULL OR created_at >= $4::date)
           AND ($5::date IS NULL OR created_at < ($5::date + 1))`,
       [action ?? null, entityType ?? null, roomId ?? null, startDate ?? null, endDate ?? null]),
-      this.pool.query(`SELECT id, actor_id, actor_role, action, entity_type, entity_id,
-      room_id, summary, metadata, created_at
-      FROM booking.operation_logs WHERE ($1::text IS NULL OR action = $1)
-        AND ($2::text IS NULL OR entity_type = $2) AND ($3::uuid IS NULL OR room_id = $3)
-        AND ($4::date IS NULL OR created_at >= $4::date)
-        AND ($5::date IS NULL OR created_at < ($5::date + 1))
-      ORDER BY created_at DESC, id DESC LIMIT $6 OFFSET $7`,
+      this.pool.query(`SELECT l.id, l.actor_id, l.actor_role, l.action, l.entity_type, l.entity_id,
+      l.room_id, r.room_number, r.name AS room_name, l.summary, l.metadata, l.created_at
+      FROM booking.operation_logs l
+      LEFT JOIN booking.rooms r ON r.id = l.room_id
+      WHERE ($1::text IS NULL OR l.action = $1)
+        AND ($2::text IS NULL OR l.entity_type = $2) AND ($3::uuid IS NULL OR l.room_id = $3)
+        AND ($4::date IS NULL OR l.created_at >= $4::date)
+        AND ($5::date IS NULL OR l.created_at < ($5::date + 1))
+      ORDER BY l.created_at DESC, l.id DESC LIMIT $6 OFFSET $7`,
     [action ?? null, entityType ?? null, roomId ?? null, startDate ?? null, endDate ?? null, limit, offset])
     ]);
     return { data: pageResult.rows, meta: { page, limit, total: countResult.rows[0].total } };
