@@ -10,6 +10,10 @@ export async function verifyRevenueBrowser({ browser, login, primary, sql, pageW
   const money = (amount) => new Intl.NumberFormat('vi-VN', { style:'currency', currency:'VND' }).format(BigInt(amount));
   const response = () => page.waitForResponse((res) => new URL(res.url()).pathname === revenuePath
     && res.request().method() === 'GET');
+  const reportAfter = async (trigger) => {
+    const [result] = await Promise.all([response(), trigger()]);
+    return result;
+  };
   const table = page.getByRole('table');
   const checkBucket = async (day, amount) => {
     const row = table.getByRole('row').filter({ has: page.getByRole('rowheader', { name:day, exact:true }) });
@@ -21,9 +25,7 @@ export async function verifyRevenueBrowser({ browser, login, primary, sql, pageW
     await page.getByLabel('Từ ngày').fill(from);
     await page.getByLabel('Đến ngày').fill(inclusiveEnd);
     await page.getByLabel('Nhóm theo').selectOption(granularity);
-    const done = response();
-    await page.getByRole('button', { name:'Áp dụng' }).click();
-    const result = await done;
+    const result = await reportAfter(() => page.getByRole('button', { name:'Áp dụng' }).click());
     assert.equal(result.status(), 200);
     const query = new URL(result.url()).searchParams;
     assert.equal(query.get('from'), from);
@@ -38,23 +40,21 @@ export async function verifyRevenueBrowser({ browser, login, primary, sql, pageW
       await login(page, 'staff@example.test');
       await page.goto(primary + '/');
       await page.locator('.account-menu__trigger').click();
-      const done = response();
-      await page.getByRole('link', { name:'Thực thu MOCK', exact:true }).click();
-      assert.equal((await done).status(), 200);
+      const link = page.getByRole('link', { name:'Thực thu MOCK', exact:true });
+      await link.waitFor();
+      assert.equal((await reportAfter(() => link.click())).status(), 200);
       await page.getByRole('heading', { name:'Thống kê thực thu MOCK', exact:true }).waitFor();
       assert.equal(new URL(page.url()).pathname, '/reports/revenue');
       await table.waitFor();
       const first = await filter(revenueRange);
       assert.equal(first.summary.cash.gross_amount, '1100000');
-      await metric('Tổng tiền thu').getByText(money('1100000'), { exact:true }).waitFor();
-      await metric('Tổng tiền hoàn').getByText(money('1500000'), { exact:true }).waitFor();
-      await metric('Thực thu MOCK').getByText(money('-400000'), { exact:true }).waitFor();
-      await page.getByText('2 payment thành công · TB ' + money('550000') + '/payment').waitFor();
-      await page.getByText('2 refund thành công', { exact:true }).waitFor();
-      await page.getByText(money('200000'), { exact:true }).waitFor();
-      await page.getByText(money('1800000'), { exact:true }).waitFor();
-      await page.getByText(money('1600000'), { exact:true }).waitFor();
-      await page.getByText(money('120000'), { exact:true }).waitFor();
+      assert.equal(await metric('Tổng tiền thu').locator('strong').textContent(), money('1100000'));
+      assert.equal(await metric('Tổng tiền hoàn').locator('strong').textContent(), money('1500000'));
+      assert.equal(await metric('Thực thu MOCK').locator('strong').textContent(), money('-400000'));
+      assert.equal(await metric('Tổng tiền thu').locator('p').textContent(), '2 payment thành công · TB ' + money('550000') + '/payment');
+      assert.equal(await metric('Tổng tiền hoàn').locator('p').textContent(), '2 refund thành công');
+      assert.deepEqual(await page.locator('.revenue-pricing dd').allTextContents(), ['1800000','200000','1600000'].map(money));
+      assert.equal(await page.locator('.revenue-service-amount').textContent(), money('120000'));
       await checkBucket('01/01', '800000');
       await checkBucket('03/01', '-1200000');
       await page.getByText(/-133,33%/).waitFor();
@@ -77,17 +77,15 @@ export async function verifyRevenueBrowser({ browser, login, primary, sql, pageW
       await page.getByText(/không tính % thay đổi/).waitFor();
       await sql.query('ALTER TABLE booking.refunds RENAME TO refunds_unavailable_revenue_ci');
       try {
-        const failing = response();
-        await page.getByRole('button', { name:'Hôm nay', exact:true }).click();
-        assert.equal((await failing).status(), 500);
+        const today = page.getByRole('button', { name:'Hôm nay', exact:true });
+        assert.equal((await reportAfter(() => today.click())).status(), 500);
         await page.getByRole('alert').getByText('Không thể tải báo cáo').waitFor();
         assert.equal(await page.getByRole('button', { name:'Xuất CSV' }).isDisabled(), true);
       } finally {
         await sql.query('ALTER TABLE booking.refunds_unavailable_revenue_ci RENAME TO refunds');
       }
-      const recovered = response();
-      await page.getByRole('button', { name:'Thử lại', exact:true }).click();
-      assert.equal((await recovered).status(), 200);
+      const retry = page.getByRole('button', { name:'Thử lại', exact:true });
+      assert.equal((await reportAfter(() => retry.click())).status(), 200);
       await table.waitFor();
     });
 
