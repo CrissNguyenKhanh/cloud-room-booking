@@ -13,6 +13,7 @@ import { ServiceOrderService } from '../../services/booking-service/src/modules/
 import { ServiceOrderManagementRepository } from '../../services/booking-service/src/modules/commerce/service-order-management-repository.js';
 import { ServiceOrderManagementService } from '../../services/booking-service/src/modules/commerce/service-order-management-service.js';
 import { seedCatalogFixtures, assertCatalogFixtureConfig } from '../../services/booking-service/scripts/seed-service-catalog-fixtures.js';
+import { verifyPromotions, verifyPromotionUpgrade } from './promotion-postgres.mjs';
 import { verifyInvoices, verifyInvoiceUpgrade } from './invoice-postgres.mjs';
 import { verifyRefunds, verifyRefundUpgrade } from './refund-postgres.mjs';
 import { verifyTiers } from './tier-postgres.mjs';
@@ -134,6 +135,8 @@ const tierCustomer = randomUUID();
 const refundCustomer = randomUUID();
 const invoiceCustomer = randomUUID();
 const invoiceRoom = randomUUID();
+const promotionCustomer = randomUUID();
+const promotionRoom = randomUUID();
 const roomId = randomUUID();
 const bookings = Object.fromEntries([
   'pgPayment', 'pgOrder', 'pgManagement', 'pgAdmin', 'success', 'failure', 'retry',
@@ -227,7 +230,6 @@ try {
     await request(app).get('/api/v1/services').expect(200, { data: [] });
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM booking.hotel_services')).rows[0].n, 0);
   });
-
   await runCase(['H12/TC-22'], 'H12 real PostgreSQL harness: same-name ordering and fixture rerun', () =>
     harness('service-catalog', { H12_CATALOG_PG_ENABLED: 'true', H12_CATALOG_EXPECT_EMPTY: 'true',
       H12_CATALOG_FIXTURE_ENABLED: 'true', H12_CATALOG_LAB_TARGET: clean.target }));
@@ -364,6 +366,8 @@ try {
 
   await seedRoom(pool,invoiceRoom);
   await pool.query('UPDATE booking.rooms SET price_per_night=1000000 WHERE id=$1',[invoiceRoom]);
+  await seedRoom(pool,promotionRoom);
+  await pool.query('UPDATE booking.rooms SET price_per_night=1000000 WHERE id=$1',[promotionRoom]);
   const accountHash = await bcrypt.hash(credentials.password, 4);
   await pool.query(`INSERT INTO identity.users(id,email,password_hash,full_name,role)
     VALUES ($1,'customer@example.test',$4,'Commerce Customer','USER'),
@@ -371,12 +375,13 @@ try {
     ($3,'other@example.test',$4,'Commerce Other','USER'),
     ($5,'tier@example.test',$4,'Tier Customer','USER'),
     ($6,'refund@example.test',$4,'Refund Customer','USER'),
-    ($7,'invoice@example.test',$4,'Invoice Customer','USER')`, [customer, staff, other, accountHash,tierCustomer,refundCustomer,invoiceCustomer]);
+    ($7,'invoice@example.test',$4,'Invoice Customer','USER'),
+    ($8,'promotion@example.test',$4,'Promotion Customer','USER')`, [customer, staff, other, accountHash,tierCustomer,refundCustomer,invoiceCustomer,promotionCustomer]);
   await seedCatalog(pool, cleanEnv, clean.target);
   const managed = randomUUID();
   await seedOrder(pool, managed, bookings.pgManagement, fixtureCatalog, 'Management fixture', 120000);
   await writeFile(join(temp, 'commerce-browser-fixture.json'),
-    JSON.stringify({ credentials, bookings, modes, customer, staff, other, tierCustomer, refundCustomer, invoiceCustomer, invoiceRoom, fixtureCatalog, cleanEnv: {
+    JSON.stringify({ credentials, bookings, modes, customer, staff, other, tierCustomer, refundCustomer, invoiceCustomer, invoiceRoom, promotionCustomer, promotionRoom, fixtureCatalog, cleanEnv: {
       IDENTITY_DATABASE_URL: clean.url, BOOKING_DATABASE_URL: clean.url, NOTIFICATION_DATABASE_URL: clean.url,
       PAYMENT_MOCK_LAB_TARGET: clean.target
     } }), { mode: 0o600 });
@@ -486,6 +491,19 @@ try {
   await verifyInvoiceUpgrade({
     old, pool, oldApp:createApp({pool:old,config:loadConfig(demo)}), request, token, staff, customer, ledger, migrations,
     migrateBoth: async () => [
+      await migrateBookingThrough(13),
+      await migrate('booking-service',cleanEnv),
+      await migrateBookingThrough(13),
+    ],
+  });
+  // PG harness authenticates with signed synthetic JWTs. Browser uses the real Identity service.
+  const identityClient={assertActive:async()=>{}};
+  const promotionApp=createApp({pool,config:loadConfig(demo),identityClient});
+  const oldPromotionApp=createApp({pool:old,config:loadConfig(demo),identityClient});
+  await verifyPromotions({pool,app:promotionApp,request,token,staff,customer,seedRoom,seedBooking});
+  await verifyPromotionUpgrade({
+    old,pool,oldApp:oldPromotionApp,request,token,customer,ledger,migrations,
+    migrateBoth:async()=>[
       await migrate('booking-service',upgradeEnv),
       await migrate('booking-service',cleanEnv),
       await migrate('booking-service',upgradeEnv),

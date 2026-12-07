@@ -31,6 +31,8 @@ import { LoyaltyRepository } from './modules/commerce/loyalty-repository.js';
 import { MembershipRepository } from './modules/commerce/membership-repository.js';
 import { createMembershipController } from './modules/commerce/membership-controller.js';
 import { createInvoiceController } from './modules/commerce/invoices.js';
+import { createPromotionsController } from './modules/commerce/promotions-controller.js';
+import { PromotionPricing } from './modules/commerce/promotion-pricing.js';
 import { createRefundController } from './modules/commerce/refunds.js';
 import { requestContext } from './middleware/request-context.js';
 import { errorHandler, notFound } from './middleware/error-handler.js';
@@ -51,7 +53,7 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   app.use(express.json({ limit: '32kb' }));
   app.use(requestContext(config.serviceName));
   const activeDispatcher = dispatcher || new OutboxDispatcher(repository, notificationClient, config);
-  const bookingService = new BookingService(repository, identityClient);
+  const bookingService = new BookingService(repository, identityClient, undefined, new PromotionPricing(config.jwtSecret));
   const paymentService = new PaymentService(repository, paymentProvider);
   const activeReviewService = reviewService || new ReviewService(reviewRepository, repository);
   const controller = createBookingController({ bookingService, paymentService, reviewService: activeReviewService,
@@ -71,9 +73,10 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   );
   const membership = createMembershipController(membershipRepository, identityClient, loyaltyRepository);
   const invoices = createInvoiceController(repository);
+  const promotions = createPromotionsController({ pool, bookingService });
   const refunds = createRefundController({ repository, bookingService, dispatchAfterCommit: controller.dispatchAfterCommit });
   app.use(createRoutes({ controller, mediaController, reviewController: activeReviewController,
-    serviceCatalogController, serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, membership, refunds, invoices, pool, config }));
+    serviceCatalogController, serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, membership, refunds, invoices, promotions, pool, config }));
   app.use(notFound);
   app.use(errorHandler(config));
   return app;

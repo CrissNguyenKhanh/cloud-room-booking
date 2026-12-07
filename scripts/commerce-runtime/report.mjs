@@ -5,7 +5,7 @@ import { evidence, record } from './support.mjs';
 const inventory = {
   H02: [2,3,4,6,7,8,12,13,16,17,18,19,20,21,22,24,25,26,27,28,29,30,32,33],
   H12: [10,15,16,17,18,19,20,22],
-  '003': [16,17,18,19], '004': [13,14,15,16], '005': [9,10,11,12], '006': [1,2,3,4,5,6,7,8], '007': [1,2,3,4,5,6,7,8,9], '008': [1,2,3,4,5,6,7,8,9,10,11], '009': [1,2,3,4,5,6], '010': [1,2,3,4,5,6,7], '011': [1,2,3,4,5,6,7]
+  '003': [16,17,18,19], '004': [13,14,15,16], '005': [9,10,11,12], '006': [1,2,3,4,5,6,7,8], '007': [1,2,3,4,5,6,7,8,9], '008': [1,2,3,4,5,6,7,8,9,10,11], '009': [1,2,3,4,5,6], '010': [1,2,3,4,5,6,7], '011': [1,2,3,4,5,6,7], '012': [1,2,3,4,5,6,7]
 };
 const ids = Object.entries(inventory).flatMap(([milestone, tests]) =>
   tests.map((test) => `${milestone}/TC-${String(test).padStart(2,'0')}`));
@@ -62,6 +62,13 @@ const invoiceLabel = '85 prior runtime cases, full suites, syntax and production
 await record([invoiceId], invoiceRegression, invoiceLabel);
 unique.set(invoiceId, { id:invoiceId, status:invoiceRegression, label:invoiceLabel,
   sha:env.GITHUB_SHA, runId:env.GITHUB_RUN_ID, attempt:env.GITHUB_RUN_ATTEMPT });
+const promoId='012/TC-07';
+const prePromos=[...preInvoices,...ids.filter((id)=>id.startsWith('011/'))];
+const promoRegression=prePromos.every((id)=>unique.get(id)?.status==='PASS') ? 'PASS' : 'FAIL';
+const promoLabel='92 prior runtime cases, full suites, syntax and production build';
+await record([promoId],promoRegression,promoLabel);
+unique.set(promoId,{id:promoId,status:promoRegression,label:promoLabel,
+  sha:env.GITHUB_SHA,runId:env.GITHUB_RUN_ID,attempt:env.GITHUB_RUN_ATTEMPT});
 const status = { PASS: 0, FAIL: 0, BLOCKED_ENVIRONMENT: 0, NOT_RUN: 0 };
 const workflow = `${env.GITHUB_SERVER_URL ?? 'https://github.com'}/${env.GITHUB_REPOSITORY ?? 'CrissNguyenKhanh/cloud-room-booking'}/actions/runs/${env.GITHUB_RUN_ID ?? ''}`;
 const entries = ids.map((id) => {
@@ -86,5 +93,5 @@ const previousPass = previous.filter((id) => unique.get(id)?.status === 'PASS').
 const loyaltyPass = entries.filter((entry) => entry.id.startsWith('008/') && entry.status === 'PASS').length;
 const earlierPass = earlier.filter((id) => unique.get(id)?.status === 'PASS').length;
 const tierPass = entries.filter((entry) => entry.id.startsWith('009/') && entry.status === 'PASS').length;
-console.log(JSON.stringify({ ...status, legacyPass, billingPass, priorPass, membershipPass, previousPass, loyaltyPass, earlierPass, tierPass, preRefundPass:preRefunds.filter((id) => unique.get(id)?.status === 'PASS').length, preInvoicePass:preInvoices.filter((id) => unique.get(id)?.status === 'PASS').length }));
+console.log(JSON.stringify({ ...status, legacyPass, billingPass, priorPass, membershipPass, previousPass, loyaltyPass, earlierPass, tierPass, preRefundPass:preRefunds.filter((id) => unique.get(id)?.status === 'PASS').length, preInvoicePass:preInvoices.filter((id) => unique.get(id)?.status === 'PASS').length, prePromoPass:prePromos.filter((id)=>unique.get(id)?.status==='PASS').length }));
 if (status.PASS !== ids.length) process.exitCode = 1;

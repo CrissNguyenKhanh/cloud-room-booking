@@ -167,8 +167,9 @@ export async function verifyInvoices({pool,app,request,token,staff,other,seedRoo
 
 export async function verifyInvoiceUpgrade({old,pool,oldApp,request,token,staff,customer,ledger,migrations,migrateBoth}) {
   await runCase(['011/TC-06'],'012 upgrade and rerun keep commerce rows, existing refund, points, billing and tier without backfill',async () => {
-    const names=await migrations('booking-service');
-    assert.deepEqual(await ledger(pool,'booking'),names);
+    const available=await migrations('booking-service');
+    const names=available.slice(0,13);
+    assert.deepEqual(await ledger(pool,'booking'),available);
     assert.deepEqual(await ledger(old,'booking'),names.slice(0,12));
     const {rows:[source]}=await old.query(`SELECT p.id,p.booking_id FROM booking.payments p
       JOIN booking.loyalty_point_transactions t ON t.source_payment_id=p.id AND t.transaction_type='EARN'

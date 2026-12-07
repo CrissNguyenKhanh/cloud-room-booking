@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 24
     env:
-      FE_SHA: 6d0b97b02dacbc28fbac9f9e95365d1ba824c38b
-      BE_INVOICE_SOURCE: fba75bf4afedfd3fe4b2c8cdff6cffb9834e27e1
+      FE_SHA: 33548d9ff9ca36390890b4cd6e6409cf7de0a3d2
+      BE_PROMOTION_SOURCE: 989b41c989bdba4b0c7b6d0e44dc3bd1bb238354
       BE_CHECKPOINT: d230d52b2e4c92b1dd3c657506505dc54b156106
       NODE_ENV: test
       PGHOST: 127.0.0.1
@@ -55,7 +55,7 @@ jobs:
       - name: Prepare isolated tools
         run: |
           git merge-base --is-ancestor "$BE_CHECKPOINT" HEAD
-          test "$(git rev-parse HEAD:services/booking-service)" = "$(git rev-parse "$BE_INVOICE_SOURCE:services/booking-service")"
+          test "$(git rev-parse HEAD:services/booking-service)" = "$(git rev-parse "$BE_PROMOTION_SOURCE:services/booking-service")"
           echo "::add-mask::$PGPASSWORD"
           mkdir -p runtime-evidence
           for service in identity-service booking-service notification-service; do
@@ -119,9 +119,10 @@ jobs:
           name: commerce-review-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             runtime-evidence/runtime-matrix.md
-            runtime-evidence/invoice-customer-mobile.png
-            runtime-evidence/invoice-staff-issuance.png
-            runtime-evidence/invoice-adjustment-mobile.png
-            runtime-evidence/invoice-print-preview.png
+            runtime-evidence/promo-staff.png
+            runtime-evidence/promo-checkout-mobile.png
+            runtime-evidence/promo-membership.png
+            runtime-evidence/promo-billing.png
+            runtime-evidence/promo-invoice.png
           retention-days: 30
           if-no-files-found: error
