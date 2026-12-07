@@ -1,27 +1,10 @@
 import { z } from 'zod';
+import { bookingCreateSchema } from '../modules/commerce/stay-pricing-input.js';
 import { ApiError } from '../utils/errors.js';
 import { MAX_NIGHTS, addDays, nightsBetween, todayInVietnam } from '../utils/stay.js';
 
 const MAX_CALENDAR_DAYS = 366;
 const uuid = z.uuid();
-
-// Body đặt phòng: dùng check_in_date / check_out_date (trùng tên cột DB).
-const bookingSchema = z.object({
-  room_id: uuid,
-  check_in_date: z.iso.date(),
-  check_out_date: z.iso.date(),
-  guests: z.number().int().min(1).max(20)
-}).strict().superRefine((value, ctx) => {
-  if (value.check_in_date < todayInVietnam()) {
-    ctx.addIssue({ code: 'custom', path: ['check_in_date'], message: 'Ngày nhận phòng không được ở quá khứ' });
-  }
-  const nights = nightsBetween(value.check_in_date, value.check_out_date);
-  if (nights < 1) {
-    ctx.addIssue({ code: 'custom', path: ['check_out_date'], message: 'Ngày trả phòng phải sau ngày nhận phòng' });
-  } else if (nights > MAX_NIGHTS) {
-    ctx.addIssue({ code: 'custom', path: ['check_out_date'], message: `Tối đa ${MAX_NIGHTS} đêm mỗi lần đặt` });
-  }
-});
 
 // Query tìm phòng / xem phòng: dùng check_in / check_out.
 function validateStay(value, ctx) {
@@ -129,7 +112,7 @@ export function createBookingController({ bookingService, paymentService, review
     // ----- Đặt phòng (khách) -----
     createBooking: async (req, res) => {
       const key = idempotencySchema.parse(req.get('Idempotency-Key'));
-      const result = await bookingService.create(req.user.id, bookingSchema.parse(req.body), key, req.requestId);
+      const result = await bookingService.create(req.user.id, bookingCreateSchema.parse(req.body), key, req.requestId);
       await dispatchAfterCommit(result.eventId, req.requestId);
       if (result.replayed) res.set('Idempotency-Replayed', 'true');
       res.status(result.replayed ? 200 : 201).json({ data: result.booking });

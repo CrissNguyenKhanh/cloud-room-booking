@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import { ApiError } from '../utils/errors.js';
+import { offerSelected, priceChanged } from '../modules/commerce/promotion-pricing.js';
 import { bookingRequestHash } from '../utils/request-hash.js';
 import { addDays, bookedNights, canCancel, freeRanges, nightsBetween, todayInVietnam } from '../utils/stay.js';
 
 const withoutHash = ({ request_hash: _hash, ...booking }) => booking;
 
 export class BookingService {
-  constructor(repository, identityClient, clock = () => new Date()) {
-    this.repository = repository; this.identityClient = identityClient; this.clock = clock;
+  constructor(repository, identityClient, clock = () => new Date(), pricing) {
+    this.repository = repository; this.identityClient = identityClient; this.clock = clock; this.pricing = pricing;
   }
 
   // ---------- Phòng ----------
@@ -76,9 +77,22 @@ export class BookingService {
   }
 
   // ---------- Đặt phòng ----------
+  async quote(userId, payload) {
+    return this.repository.transaction(async (db) => {
+      await db.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const room = await this.repository.findActiveRoom(db,payload.room_id);
+      if (!room) throw new ApiError(404,'ROOM_NOT_FOUND','Không tìm thấy phòng đang hoạt động');
+      if (payload.guests > room.capacity) {
+        throw new ApiError(400,'GUESTS_EXCEED_CAPACITY','Số khách vượt quá sức chứa của phòng');
+      }
+      return this.pricing.calculate(db,payload,userId,room,nightsBetween(payload.check_in_date,payload.check_out_date));
+    });
+  }
+
   async create(userId, payload, idempotencyKey, requestId) {
     await this.identityClient.assertActive(userId, requestId);
     const requestHash = bookingRequestHash(payload);
+    const confirmPrice = Boolean(payload.price_confirmation || offerSelected(payload));
     try {
       return await this.repository.transaction(async (db) => {
         const existing = await this.repository.findIdempotent(db, userId, idempotencyKey, true);
@@ -87,13 +101,21 @@ export class BookingService {
           return { booking: withoutHash(existing), replayed: true, eventId: null };
         }
 
-        const room = await this.repository.findActiveRoom(db, payload.room_id);
+        const room = await this.repository.findActiveRoom(db, payload.room_id, confirmPrice);
+        if (!room && confirmPrice) throw priceChanged();
         if (!room) throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng đang hoạt động');
+        if (payload.guests > room.capacity && confirmPrice) throw priceChanged();
         if (payload.guests > room.capacity) {
           throw new ApiError(400, 'GUESTS_EXCEED_CAPACITY', 'Số khách vượt quá sức chứa của phòng');
         }
 
         const nights = nightsBetween(payload.check_in_date, payload.check_out_date);
+        const confirmed = confirmPrice
+          ? await this.pricing.calculate(db,payload,userId,room,nights,{locked:true}).catch((error) => {
+            if (error instanceof ApiError && error.status === 409) throw priceChanged();
+            throw error;
+          })
+          : { totalPrice:room.price_per_night * nights };
         const bookingCode = `BK-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
         const booking = await this.repository.insertBooking(db, {
           roomId: payload.room_id,
@@ -103,7 +125,8 @@ export class BookingService {
           guests: payload.guests,
           nights,
           pricePerNight: room.price_per_night,
-          totalPrice: room.price_per_night * nights,
+          totalPrice: confirmed.totalPrice,
+          ...(confirmed.pricing && { pricing:confirmed.pricing }),
           bookingCode,
           idempotencyKey,
           requestHash
@@ -135,6 +158,7 @@ export class BookingService {
         }
         throw error;
       }
+      if (error.constraint === 'booking_discount_window') throw priceChanged();
       if (error.code === '23P01') {
         throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Phòng đã được đặt trong khoảng thời gian này');
       }

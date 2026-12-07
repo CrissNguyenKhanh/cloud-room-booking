@@ -1,12 +1,13 @@
 // Các cột trả về cho khách (không có request_hash / idempotency_key).
 const BOOKING_COLUMNS = `b.id, b.booking_code, b.room_id, r.room_number, r.name AS room_name, r.room_type,
   b.user_id, b.status, b.check_in_date, b.check_out_date, b.nights, b.guests, b.price_per_night, b.total_price,
-  b.cancel_reason, b.created_at, b.updated_at,
+  b.cancel_reason, b.created_at, b.updated_at, to_jsonb(b)->'pricing_snapshot' AS pricing,
   COALESCE((SELECT p.status FROM booking.payments p WHERE p.booking_id = b.id
     ORDER BY p.created_at DESC, p.id DESC LIMIT 1), 'UNPAID') AS payment_status`;
 const BOOKING_FROM = 'FROM booking.bookings b JOIN booking.rooms r ON r.id = b.room_id';
 const PAYMENT_COLUMNS = `p.id, p.booking_id, p.provider, p.amount, p.currency, p.status,
   p.provider_transaction_id, p.failure_reason, p.created_at, p.updated_at, p.paid_at`;
+const showPricing = ({ pricing, ...booking }) => pricing == null ? booking : { ...booking, pricing };
 const PAYMENT_DEADLINE = "p.created_at + interval '30 seconds'";
 
 export class BookingRepository {
@@ -71,30 +72,33 @@ export class BookingRepository {
       ORDER BY b.check_in_date`, [roomId, from, to]);
     return rows;
   }
-  async findActiveRoom(db, id) {
+  async findActiveRoom(db, id, lock = false) {
     const { rows } = await db.query(`SELECT id, room_number, name, capacity, price_per_night
-      FROM booking.rooms WHERE id = $1 AND active = true`, [id]);
+      FROM booking.rooms WHERE id = $1 AND active = true ${lock ? 'FOR SHARE' : ''}`, [id]);
     return rows[0] || null;
   }
 
   // ---------- Đặt phòng ----------
   async findIdempotent(db, userId, key, lock = false) {
+    // Serialize even an absent row so a retry sees committed pricing before checking quota.
+    if (lock) await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`booking:${userId.toLowerCase()}:${key}`]);
     const { rows } = await db.query(`SELECT ${BOOKING_COLUMNS}, b.request_hash ${BOOKING_FROM}
       WHERE b.user_id = $1 AND b.idempotency_key = $2 ${lock ? 'FOR UPDATE OF b' : ''}`, [userId, key]);
-    return rows[0] || null;
+    return rows[0] ? showPricing(rows[0]) : null;
   }
   async insertBooking(db, data) {
     const { rows } = await db.query(`INSERT INTO booking.bookings
       (room_id, user_id, status, idempotency_key, request_hash, booking_code,
-       check_in_date, check_out_date, guests, nights, price_per_night, total_price)
-      VALUES ($1, $2, 'CONFIRMED', $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
+       check_in_date, check_out_date, guests, nights, price_per_night, total_price, promotion_id, voucher_id, pricing_snapshot)
+      VALUES ($1, $2, 'CONFIRMED', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
     [data.roomId, data.userId, data.idempotencyKey, data.requestHash, data.bookingCode,
-      data.checkInDate, data.checkOutDate, data.guests, data.nights, data.pricePerNight, data.totalPrice]);
+      data.checkInDate, data.checkOutDate, data.guests, data.nights, data.pricePerNight, data.totalPrice,
+      data.pricing?.promotion_id ?? null,data.pricing?.voucher_id ?? null,data.pricing ?? null]);
     return this.getBookingView(db, rows[0].id);
   }
   async getBookingView(db, id) {
     const { rows } = await db.query(`SELECT ${BOOKING_COLUMNS} ${BOOKING_FROM} WHERE b.id = $1`, [id]);
-    return rows[0] || null;
+    return rows[0] ? showPricing(rows[0]) : null;
   }
   async listMine(userId, { status, when, today, page, limit }) {
     // when = upcoming: sắp tới xếp tăng dần theo ngày nhận; còn lại xếp mới nhất trước.
@@ -107,7 +111,7 @@ export class BookingRepository {
       ORDER BY (CASE WHEN $3::text = 'upcoming' THEN b.check_in_date END) ASC, b.check_in_date DESC, b.created_at DESC
       LIMIT $5 OFFSET $6`,
     [userId, status ?? null, when ?? null, today, limit, (page - 1) * limit]);
-    return { bookings: rows.map(({ total_count: _total, ...booking }) => booking), total: rows[0]?.total_count ?? 0 };
+    return { bookings: rows.map(({ total_count: _total, ...booking }) => showPricing(booking)), total: rows[0]?.total_count ?? 0 };
   }
   async findBooking(db, id) {
     const { rows } = await db.query('SELECT * FROM booking.bookings WHERE id = $1 FOR UPDATE', [id]);
@@ -124,7 +128,7 @@ export class BookingRepository {
         AND ($3::uuid IS NULL OR b.user_id = $3)
       ORDER BY b.created_at DESC LIMIT $4 OFFSET $5`,
     [status ?? null, roomId ?? null, userId ?? null, limit, (page - 1) * limit]);
-    return { bookings: rows.map(({ total_count: _total, ...booking }) => booking), total: rows[0]?.total_count ?? 0 };
+    return { bookings: rows.map(({ total_count: _total, ...booking }) => showPricing(booking)), total: rows[0]?.total_count ?? 0 };
   }
 
   // ---------- Thanh toán ----------

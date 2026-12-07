@@ -6,11 +6,22 @@ import { createBookingBillingController } from "../modules/commerce/booking-bill
 import { requireServiceCatalogAdmin } from "../modules/commerce/service-catalog-admin-controller.js";
 
 export function createRoutes({ controller, mediaController, reviewController, serviceCatalogController,
-  serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, membership, refunds, invoices, pool, config }) {
+  serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, membership, refunds, invoices, promotions, pool, config }) {
   const router = Router();
   const auth = authMiddleware(config);
   const admin = [auth, requireRole("ADMIN")];
   const billing = createBookingBillingController(pool);
+  for (const base of ["/api/v1/promotions", "/api/v1/vouchers"]) {
+    router.use(base, (_req, res, next) => { res.set("Cache-Control", "no-store"); next(); });
+  }
+  router.get("/api/v1/promotions", asyncHandler(promotions.publicList));
+  router.post("/api/v1/promotions/quote", auth, asyncHandler(promotions.quote));
+  router.get("/api/v1/promotions/manage", auth, asyncHandler(promotions.staffList));
+  router.post("/api/v1/promotions/manage", auth, asyncHandler(promotions.createPromotion));
+  router.patch("/api/v1/promotions/manage/:id", auth, asyncHandler(promotions.updatePromotion));
+  router.get("/api/v1/vouchers/manage", auth, asyncHandler(promotions.voucherList));
+  router.post("/api/v1/vouchers/manage", auth, asyncHandler(promotions.createVoucher));
+  router.patch("/api/v1/vouchers/manage/:id", auth, asyncHandler(promotions.updateVoucher));
   router.use("/api/v1/invoices", (_req, res, next) => {
     res.set("Cache-Control", "no-store");
     next();

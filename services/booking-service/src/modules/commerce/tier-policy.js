@@ -33,3 +33,7 @@ export function membershipTier(qualifyingPoints, membershipStatus) {
     catalog,
   };
 }
+
+export function meetsMinimumTier(current, minimum) {
+  return catalog.findIndex(({ code }) => code === current) >= catalog.findIndex(({ code }) => code === minimum);
+}

@@ -9,7 +9,7 @@ const invalidBilling = () => new ApiError(409, 'BILLING_DATA_INVALID', 'Không t
 
 // One statement observes room, payment, and completed orders at the same MVCC snapshot.
 const query = `
-  SELECT b.id AS booking_id, b.status AS booking_status, b.total_price::text AS booked_amount,
+  SELECT b.id AS booking_id, b.status AS booking_status, b.total_price::text AS booked_amount, to_jsonb(b)->'pricing_snapshot' AS pricing,
     p.amount::text AS successful_payment, r.amount::text AS refund_amount,
     COALESCE((
       SELECT jsonb_agg(jsonb_build_object(
@@ -57,6 +57,15 @@ export function summarizeBookingBilling(row) {
     net_paid_amount: Number(paid),
   } : {};
 
+  let pricing = {};
+  if (row.pricing != null) {
+    const original = money(row.pricing.original_amount), discount = money(row.pricing.discount_amount);
+    if (discount <= 0n || original - discount !== booked || money(row.pricing.final_amount) !== booked) {
+      throw invalidBilling();
+    }
+    pricing = { original_room_amount:Number(original), discount_amount:Number(discount), final_room_amount:Number(booked) };
+  }
+
   let serviceCharge = 0n;
   const items = row.items.map(({ id, service_name, quantity, unit_price, total_amount }) => {
     const unit = money(unit_price);
@@ -74,6 +83,7 @@ export function summarizeBookingBilling(row) {
       booked_amount: Number(booked),
       ...amounts(charged, paid),
       ...reconciliation,
+      ...pricing,
       status: charged === 0n ? 'NOT_DUE' : paid > 0n ? 'PAID' : 'UNPAID',
     },
     services: {
