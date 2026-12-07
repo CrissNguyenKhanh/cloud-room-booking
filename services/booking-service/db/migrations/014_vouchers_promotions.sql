@@ -12,7 +12,8 @@ CREATE TABLE booking.promotions (
   active boolean NOT NULL,
   visibility text NOT NULL CHECK (visibility IN ('PUBLIC', 'PRIVATE')),
   requires_membership boolean NOT NULL,
-  minimum_tier text CHECK (minimum_tier IN ('STANDARD','SILVER','GOLD','PLATINUM') AND requires_membership),
+  minimum_tier text CONSTRAINT promotions_membership_tier_check CHECK (minimum_tier IS NULL OR
+    (minimum_tier IN ('STANDARD','SILVER','GOLD','PLATINUM') AND requires_membership)),
   usage_limit integer CHECK (usage_limit BETWEEN 1 AND 1000000),
   per_user_limit integer CHECK (per_user_limit BETWEEN 1 AND 1000000),
   version integer NOT NULL DEFAULT 0 CHECK (version >= 0),
