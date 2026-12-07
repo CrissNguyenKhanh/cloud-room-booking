@@ -1,3 +1,5 @@
+import { addDays } from '../utils/stay.js';
+
 export class OperationsRepository {
   constructor(pool) { this.pool = pool; }
 
@@ -140,8 +142,11 @@ export class OperationsRepository {
       const booking = rows[0];
       if (!booking) return { outcome: 'BOOKING_NOT_FOUND' };
       if (booking.status !== 'CONFIRMED') return { outcome: 'BOOKING_NOT_CONFIRMED' };
-      const { rows: stays } = await db.query(`SELECT id FROM booking.stays
-        WHERE booking_id = $1 AND status IN ('CHECKED_IN', 'CHECKED_OUT') LIMIT 1`, [booking.id]);
+      const { rows: stays } = await db.query(`SELECT * FROM booking.stays
+        WHERE booking_id = $1 AND status IN ('CHECKED_IN', 'CHECKED_OUT')
+        ORDER BY checked_in_at DESC LIMIT 1 FOR UPDATE`, [booking.id]);
+      if (stays[0]?.status === 'CHECKED_IN') return { outcome: 'OK', stay: stays[0], replayed: true,
+        bookingCode: booking.booking_code, roomNumber: booking.room_number, roomName: booking.room_name };
       if (stays.length) return { outcome: 'ALREADY_CHECKED_IN' };
       if (date < String(booking.check_in_date).slice(0, 10)) return { outcome: 'CHECK_IN_NOT_STARTED' };
       if (date >= String(booking.check_out_date).slice(0, 10)) return { outcome: 'CHECK_IN_EXPIRED' };
@@ -168,6 +173,13 @@ export class OperationsRepository {
         JOIN booking.bookings b ON b.id = s.booking_id WHERE s.id = $1 FOR UPDATE OF s`, [stayId]);
       const stay = rows[0];
       if (!stay) return { outcome: 'STAY_NOT_FOUND' };
+      if (stay.status === 'CHECKED_OUT') {
+        const { rows: existingTasks } = await db.query(`SELECT id, room_id, stay_id, task_type, priority, status,
+          created_by, created_at FROM booking.housekeeping_tasks
+          WHERE stay_id = $1 AND task_type = 'CHECKOUT_CLEAN' ORDER BY created_at DESC LIMIT 1`, [stayId]);
+        return { outcome: 'OK', stay, housekeepingTask: existingTasks[0] ?? null,
+          totalPrice: Number(stay.total_price), replayed: true };
+      }
       if (stay.status !== 'CHECKED_IN') return { outcome: 'STAY_NOT_CHECKED_IN' };
       const { rows: updatedRows } = await db.query(`UPDATE booking.stays SET status = 'CHECKED_OUT',
         checked_out_at = now(), checked_out_by = $2, notes = COALESCE($3, notes), updated_at = now()
@@ -288,12 +300,28 @@ export class OperationsRepository {
     return rows;
   }
 
-  async createHousekeepingTask({ roomId, taskType, priority, assignedTo, dueAt, notes, user }) {
+  async findRoomBookingWarnings(db, { roomId, startDate, endDate, today }) {
+    const { rows } = await db.query(`SELECT DISTINCT b.id AS booking_id, b.booking_code, b.check_in_date, b.check_out_date,
+        CASE WHEN b.check_in_date >= $2::date AND b.check_in_date < $3::date AND NOT EXISTS (
+          SELECT 1 FROM booking.stays s WHERE s.booking_id = b.id AND s.status = 'CHECKED_IN'
+        ) THEN 'ARRIVING' ELSE 'OCCUPIED' END AS warning_type
+      FROM booking.bookings b WHERE b.room_id = $1 AND b.status = 'CONFIRMED'
+        AND b.check_in_date < $3::date
+        AND (b.check_out_date > $2::date OR ($2::date <= $4::date AND $3::date > $4::date AND EXISTS (
+          SELECT 1 FROM booking.stays s WHERE s.booking_id = b.id AND s.status = 'CHECKED_IN'
+        )))
+      ORDER BY b.check_in_date, b.booking_code`, [roomId, startDate, endDate, today]);
+    return rows;
+  }
+
+  async createHousekeepingTask({ roomId, taskType, priority, assignedTo, dueAt, notes, user, warningStartDate, warningEndDate }) {
     return this.transaction(async (db) => {
       const { rows: rooms } = await db.query(`SELECT id, room_number, name AS room_name, floor
-        FROM booking.rooms WHERE id = $1`, [roomId]);
+        FROM booking.rooms WHERE id = $1 FOR UPDATE`, [roomId]);
       const room = rooms[0];
       if (!room) return { outcome: 'ROOM_NOT_FOUND' };
+      const warnings = await this.findRoomBookingWarnings(db, { roomId, startDate: warningStartDate,
+        endDate: warningEndDate, today: user.today });
       const { rows } = await db.query(`INSERT INTO booking.housekeeping_tasks
         (room_id, task_type, priority, status, assigned_to, due_at, notes, created_by)
         VALUES ($1, $2, $3, 'PENDING', $4, $5, COALESCE($6, ''), $7)
@@ -304,7 +332,7 @@ export class OperationsRepository {
         entityType: 'HOUSEKEEPING_TASK', entityId: rows[0].id, roomId,
         summary: 'Housekeeping task created', metadata: { taskType, priority } });
       return { outcome: 'OK', task: { ...rows[0], room_number: room.room_number,
-        room_name: room.room_name, floor: room.floor } };
+        room_name: room.room_name, floor: room.floor }, warnings };
     });
   }
 
@@ -340,34 +368,38 @@ export class OperationsRepository {
 
   async updateHousekeepingTaskStatus(taskId, nextStatus, user) {
     return this.transaction(async (db) => {
-      const { rows } = await db.query(`SELECT id, room_id, assigned_to, status FROM booking.housekeeping_tasks WHERE id = $1 FOR UPDATE`, [taskId]);
+      const { rows } = await db.query(`SELECT t.id, t.room_id, t.stay_id, t.assigned_to, t.task_type, t.priority,
+        t.status, t.notes, t.due_at, t.started_at, t.completed_at, t.created_by, t.created_at, t.updated_at,
+        r.room_number, r.name AS room_name, r.floor FROM booking.housekeeping_tasks t
+        JOIN booking.rooms r ON r.id = t.room_id WHERE t.id = $1 FOR UPDATE OF t`, [taskId]);
       const task = rows[0];
       if (!task) return { outcome: 'NOT_FOUND' };
       if (user.role === 'HOUSEKEEPING' && task.assigned_to && task.assigned_to !== user.id) return { outcome: 'FORBIDDEN' };
+      if (task.status === nextStatus) return { outcome: 'OK', task, unchanged: true };
       const allowed = { PENDING: ['IN_PROGRESS', 'CANCELLED'], IN_PROGRESS: ['COMPLETED', 'CANCELLED'] };
       if (!allowed[task.status]?.includes(nextStatus)) return { outcome: 'INVALID_TRANSITION', status: task.status };
+      await db.query('SELECT id FROM booking.rooms WHERE id = $1 FOR UPDATE', [task.room_id]);
       const { rows: updated } = await db.query(`UPDATE booking.housekeeping_tasks SET status = $2,
         assigned_to = CASE WHEN $2 = 'IN_PROGRESS' AND assigned_to IS NULL THEN $3 ELSE assigned_to END,
         started_at = CASE WHEN $2 = 'IN_PROGRESS' THEN now() ELSE started_at END,
         completed_at = CASE WHEN $2 = 'COMPLETED' THEN now() ELSE completed_at END, updated_at = now()
         WHERE id = $1 RETURNING id, room_id, stay_id, assigned_to, task_type, priority, status, notes, due_at, started_at, completed_at, created_at, updated_at`,
       [taskId, nextStatus, user.id]);
-      if (nextStatus === 'IN_PROGRESS' || nextStatus === 'COMPLETED') {
-        const housekeepingStatus = nextStatus === 'IN_PROGRESS' ? 'CLEANING' : 'CLEAN';
+      if (nextStatus === 'IN_PROGRESS') {
+        await db.query(`INSERT INTO booking.room_operation_statuses (room_id, housekeeping_status, updated_by, updated_at)
+          VALUES ($1, 'CLEANING', $2, now()) ON CONFLICT (room_id) DO UPDATE
+          SET housekeeping_status = EXCLUDED.housekeeping_status, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [task.room_id, user.id]);
+      } else if (['COMPLETED', 'CANCELLED'].includes(nextStatus) && task.status === 'IN_PROGRESS') {
+        const { rows: activeTasks } = await db.query(`SELECT EXISTS (
+          SELECT 1 FROM booking.housekeeping_tasks WHERE room_id = $1 AND status = 'IN_PROGRESS'
+        ) AS has_active_task`, [task.room_id]);
+        const housekeepingStatus = activeTasks[0].has_active_task
+          ? 'CLEANING' : nextStatus === 'COMPLETED' ? 'CLEAN' : 'DIRTY';
         await db.query(`INSERT INTO booking.room_operation_statuses (room_id, housekeeping_status, updated_by, updated_at)
           VALUES ($1, $2, $3, now()) ON CONFLICT (room_id) DO UPDATE
           SET housekeeping_status = EXCLUDED.housekeeping_status, updated_by = EXCLUDED.updated_by, updated_at = now()`,
         [task.room_id, housekeepingStatus, user.id]);
-      } else if (nextStatus === 'CANCELLED' && task.status === 'IN_PROGRESS') {
-        const { rows: activeTasks } = await db.query(`SELECT EXISTS (
-          SELECT 1 FROM booking.housekeeping_tasks WHERE room_id = $1 AND status = 'IN_PROGRESS'
-        ) AS has_active_task`, [task.room_id]);
-        if (!activeTasks[0].has_active_task) {
-          await db.query(`INSERT INTO booking.room_operation_statuses (room_id, housekeeping_status, updated_by, updated_at)
-            VALUES ($1, 'DIRTY', $2, now()) ON CONFLICT (room_id) DO UPDATE
-            SET housekeeping_status = 'DIRTY', updated_by = EXCLUDED.updated_by, updated_at = now()`,
-          [task.room_id, user.id]);
-        }
       }
       await this.writeOperationLog(db, { user, action: 'HOUSEKEEPING_TASK_STATUS_UPDATED', entityType: 'HOUSEKEEPING_TASK',
         entityId: taskId, roomId: task.room_id, summary: 'Housekeeping task status updated', metadata: { status: nextStatus } });
@@ -389,6 +421,9 @@ export class OperationsRepository {
     return this.transaction(async (db) => {
       const { rows: rooms } = await db.query('SELECT id FROM booking.rooms WHERE id = $1 FOR UPDATE', [input.roomId]);
       if (!rooms[0]) return { outcome: 'ROOM_NOT_FOUND' };
+      const warningStartDate = input.blockStartDate ?? user.today;
+      const warnings = await this.findRoomBookingWarnings(db, { roomId: input.roomId,
+        startDate: warningStartDate, endDate: input.blockEndDate ?? addDays(warningStartDate, 1), today: user.today });
       const { rows } = await db.query(`INSERT INTO booking.maintenance_requests
         (room_id, title, description, priority, status, block_start_date, block_end_date, reported_by)
         VALUES ($1, $2, $3, $4, 'OPEN', $5, $6, $7) RETURNING *`,
@@ -400,7 +435,7 @@ export class OperationsRepository {
           THEN 'IN_PROGRESS' ELSE 'NEEDED' END, updated_by = EXCLUDED.updated_by, updated_at = now()`, [input.roomId, user.id]);
       await this.writeOperationLog(db, { user, action: 'MAINTENANCE_CREATED', entityType: 'MAINTENANCE_REQUEST',
         entityId: rows[0].id, roomId: input.roomId, summary: 'Maintenance request created', metadata: { priority: input.priority } });
-      return { outcome: 'OK', request: rows[0] };
+      return { outcome: 'OK', request: rows[0], warnings };
     });
   }
 
@@ -411,7 +446,11 @@ export class OperationsRepository {
       if (!current) return { outcome: 'NOT_FOUND' };
       const blockStartDate = changes.blockStartDate === undefined ? current.block_start_date : changes.blockStartDate;
       const blockEndDate = changes.blockEndDate === undefined ? current.block_end_date : changes.blockEndDate;
+      if (current.status === changes.status && changes.blockStartDate === undefined && changes.blockEndDate === undefined) {
+        return { outcome: 'OK', request: current, unchanged: true };
+      }
       if (blockStartDate && blockEndDate && blockEndDate <= blockStartDate) return { outcome: 'INVALID_DATES' };
+      await db.query('SELECT id FROM booking.rooms WHERE id = $1 FOR UPDATE', [current.room_id]);
       const { rows: updated } = await db.query(`UPDATE booking.maintenance_requests SET status = $2,
         block_start_date = $3, block_end_date = $4,
         resolved_by = CASE WHEN $2 = 'RESOLVED' THEN $5 WHEN $2 IN ('OPEN', 'IN_PROGRESS') THEN NULL ELSE resolved_by END,
@@ -467,9 +506,10 @@ export class OperationsRepository {
 
   async updateStayRequestStatus(id, status, user) {
     return this.transaction(async (db) => {
-      const { rows } = await db.query('SELECT id, room_id, status FROM booking.stay_requests WHERE id = $1 FOR UPDATE', [id]);
+      const { rows } = await db.query('SELECT * FROM booking.stay_requests WHERE id = $1 FOR UPDATE', [id]);
       const current = rows[0];
       if (!current) return { outcome: 'NOT_FOUND' };
+      if (current.status === status) return { outcome: 'OK', request: current, unchanged: true };
       const allowed = { PENDING: ['IN_PROGRESS', 'CANCELLED'], IN_PROGRESS: ['COMPLETED', 'CANCELLED'] };
       if (!allowed[current.status]?.includes(status)) return { outcome: 'INVALID_TRANSITION', currentStatus: current.status };
       const { rows: updated } = await db.query(`UPDATE booking.stay_requests SET status = $2, handled_by = $3,

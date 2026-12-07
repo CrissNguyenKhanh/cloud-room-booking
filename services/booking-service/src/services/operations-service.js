@@ -7,9 +7,12 @@ export class OperationsService {
   constructor(repository, bookingService) { this.repository = repository; this.bookingService = bookingService; }
   listMaintenanceRequests(filters) { return this.repository.listMaintenanceRequests(filters); }
   async createMaintenanceRequest(payload, user) {
-    const result = await this.repository.createMaintenanceRequest(payload, user);
+    const today = todayInVietnam();
+    const warningStartDate = payload.blockStartDate ?? today;
+    const result = await this.repository.createMaintenanceRequest(payload, { ...user, today,
+      warningStartDate, warningEndDate: payload.blockEndDate ?? addDays(warningStartDate, 1) });
     if (result.outcome === 'ROOM_NOT_FOUND') throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng');
-    return result.request;
+    return { ...result.request, warnings: result.warnings ?? [] };
   }
   async updateMaintenanceRequest(id, changes, user) {
     const result = await this.repository.updateMaintenanceRequest(id, changes, user);
@@ -56,9 +59,14 @@ export class OperationsService {
   getReceptionOverview(date = todayInVietnam()) { return this.repository.getReceptionOverview(date); }
   listHousekeepingTasks(filters) { return this.repository.listHousekeepingTasks(filters); }
   async createHousekeepingTask(payload, user) {
-    const result = await this.repository.createHousekeepingTask({ ...payload, user });
+    const today = todayInVietnam();
+    const warningStartDate = payload.dueAt
+      ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date(payload.dueAt))
+      : today;
+    const result = await this.repository.createHousekeepingTask({ ...payload, warningStartDate,
+      warningEndDate: addDays(warningStartDate, 1), user: { ...user, today } });
     if (result.outcome === 'ROOM_NOT_FOUND') throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng');
-    return result.task;
+    return { ...result.task, warnings: result.warnings ?? [] };
   }
   async assignHousekeepingTask(taskId, changes, user) {
     const result = await this.repository.assignHousekeepingTask(taskId, changes, user);
