@@ -12,3 +12,5 @@
 | 013/TC-08 | T08 | FR-01–09, AC tương ứng | 99 case trước, BE syntax/full suites, FE full suite và production build | Runtime matrix |
 
 AC hậu tố a, b ánh xạ cùng FR theo [spec](spec.md). Unit/HTTP và Vitest kiểm contract biên, BigInt, roles, filter/async và CSV. Runtime PG đối chứng SELECT độc lập, EXPLAIN, khóa đọc. Browser chạy production bundle và DB thật.
+
+Kết quả 013/TC-01 đến 013/TC-08 đều PASS. PostgreSQL/HTTP 4 case, Chromium 3 case, hồi quy 1 nhóm case. Tổng 107/107, trong đó 99 case từ 001–012. [Ma trận và ảnh trong artifact](https://github.com/CrissNguyenKhanh/cloud-room-booking/actions/runs/47778716113/artifacts/16041213159).
