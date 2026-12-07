@@ -47,7 +47,7 @@ export async function verifyPromotionBrowser({browser,manager,login,primary,back
         await dialog.getByLabel(label,{exact:true}).fill(value);
       }
       await dialog.getByLabel('Yêu cầu Membership đang hoạt động',{exact:true}).check();
-      await dialog.getByLabel('Hạng thành viên tối thiểu',{exact:true}).selectOption('SILVER');
+      await dialog.getByRole('combobox',{name:/Hạng thành viên tối thiểu/}).selectOption({label:'SILVER'});
       await dialog.getByRole('button',exact('Lưu chương trình')).click();
       await manager.getByText('Đã lưu chương trình.',{exact:true}).waitFor();
       const rule=()=>manager.getByRole('article').filter({has:manager.getByRole('heading',exact(name))});
@@ -82,6 +82,10 @@ export async function verifyPromotionBrowser({browser,manager,login,primary,back
       await customer.goto(checkout(14));
       await apply('MISSING-CI');
       await customer.getByText('Mã voucher không hợp lệ hoặc đã tạm ngưng',{exact:true}).waitFor();
+      await apply(code);
+      await customer.getByText('Đã áp dụng '+name+'.',{exact:true}).waitFor();
+      await customer.getByRole('button',exact('Bỏ ưu đãi')).click();
+      await currency('final',/1\.000\.000/);
       await apply(code);
       await customer.getByText('Đã áp dụng '+name+'.',{exact:true}).waitFor();
       await currency('original',/1\.000\.000/);
