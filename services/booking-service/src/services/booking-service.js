@@ -90,7 +90,9 @@ export class BookingService {
   }
 
   async create(userId, payload, idempotencyKey, requestId, options = {}) {
-    await this.identityClient.assertActive(userId, requestId, options.expectedSessionVersion);
+    if (options.verifiedIdentity?.id !== userId) {
+      await this.identityClient.assertActive(userId, requestId, options.expectedSessionVersion);
+    }
     const requestHash = bookingRequestHash(payload);
     const confirmPrice = Boolean(payload.price_confirmation || offerSelected(payload));
     try {

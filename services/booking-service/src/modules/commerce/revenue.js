@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { ApiError } from '../../utils/errors.js';
 import { readRevenue } from './revenue-repository.js';
 
 const dayMs = 86_400_000;
@@ -59,13 +58,6 @@ function compareNet(current, previous) {
     net_change_amount: delta.toString(),
     net_change_percent: sign + String(hundredths / 100n) + '.' + String(hundredths % 100n).padStart(2, '0'),
   };
-}
-
-// Compatibility guard for reports.read on the Commerce baseline. Replace with
-// Platform's shared reports.read middleware when the branches are integrated.
-export function requireRevenueRead(req, _res, next) {
-  if (req.user?.role === 'MANAGER' || req.user?.role === 'ADMIN') return next();
-  return next(new ApiError(403, 'FORBIDDEN', 'Bạn không có quyền xem báo cáo.'));
 }
 
 export function createRevenueController(pool) {

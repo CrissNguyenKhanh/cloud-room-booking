@@ -30,12 +30,14 @@ test('reports.read route mirrors Platform boundaries and applies tracing and no-
   const { app, get, reads } = harness();
   await request(app).get(path).query(range).set('X-Request-Id', 'public-revenue-unit')
     .expect('X-Request-Id', 'public-revenue-unit').expect('Cache-Control', 'no-store').expect(401);
-  for (const role of ['CUSTOMER', 'USER', 'RECEPTIONIST', 'HOUSEKEEPING', 'SUPPORT', 'GUEST', 'UNKNOWN']) {
+  for (const role of ['CUSTOMER', 'USER', 'RECEPTIONIST', 'HOUSEKEEPING', 'SUPPORT', 'GUEST']) {
     const { body } = await get(range, role).set('X-Request-Id', 'forbidden-revenue-unit')
       .expect('Cache-Control', 'no-store').expect(403);
     assert.equal(body.error.code, 'FORBIDDEN');
     assert.equal(body.request_id, 'forbidden-revenue-unit');
   }
+  const { body: unknown } = await get(range, 'UNKNOWN').expect('Cache-Control', 'no-store').expect(401);
+  assert.equal(unknown.error.code, 'INVALID_TOKEN');
   await request(app).get(path).query(range).set('Authorization', authorization('ADMIN', 'LOCKED')).expect(403);
   await request(app).post(path).set('Authorization', authorization('ADMIN')).expect(404);
   await request(app).get('/api/v1/manager/revenue').set('Authorization', authorization('ADMIN')).expect(404);

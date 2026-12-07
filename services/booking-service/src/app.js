@@ -14,6 +14,9 @@ import { MediaService } from './services/media-service.js';
 import { createMediaController } from './controllers/media-controller.js';
 import { createBookingController } from './controllers/booking-controller.js';
 import { createReviewController } from './controllers/review-controller.js';
+import { OperationsRepository } from './repositories/operations-repository.js';
+import { OperationsService } from './services/operations-service.js';
+import { createOperationsController } from './controllers/operations-controller.js';
 import { createRoutes } from './routes/index.js';
 import { ServiceCatalogRepository } from './modules/commerce/service-catalog-repository.js';
 import { ServiceCatalogService } from './modules/commerce/service-catalog-service.js';
@@ -34,12 +37,13 @@ import { createInvoiceController } from './modules/commerce/invoices.js';
 import { createPromotionsController } from './modules/commerce/promotions-controller.js';
 import { PromotionPricing } from './modules/commerce/promotion-pricing.js';
 import { createRefundController } from './modules/commerce/refunds.js';
+import { authMiddleware } from './middleware/auth.js';
 import { requestContext } from './middleware/request-context.js';
 import { errorHandler, notFound } from './middleware/error-handler.js';
 
 export function createApp({ pool, config, repository = new BookingRepository(pool),
   reviewRepository = new ReviewRepository(pool), reviewService, reviewController,
-  identityClient = createIdentityClient(config), notificationClient = createNotificationClient(config), dispatcher,
+  identityClient = createIdentityClient(config), authenticate = authMiddleware(config), notificationClient = createNotificationClient(config), dispatcher,
   paymentProvider = new MockPaymentProvider(config.paymentDemo), mediaStorage = createMediaStorage(config),
   serviceCatalogRepository = new ServiceCatalogRepository(pool),
   serviceOrderRepository = new ServiceOrderRepository(pool),
@@ -75,7 +79,8 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   const invoices = createInvoiceController(repository);
   const promotions = createPromotionsController({ pool, bookingService });
   const refunds = createRefundController({ repository, bookingService, dispatchAfterCommit: controller.dispatchAfterCommit });
-  app.use(createRoutes({ controller, mediaController, reviewController: activeReviewController,
+  const operationsController = createOperationsController({ service: new OperationsService(new OperationsRepository(pool)) });
+  app.use(createRoutes({ authenticate, controller, mediaController, operationsController, reviewController: activeReviewController,
     serviceCatalogController, serviceCatalogAdmin, serviceOrderController, serviceOrderManagement, membership, refunds, invoices, promotions, pool, config }));
   app.use(notFound);
   app.use(errorHandler(config));

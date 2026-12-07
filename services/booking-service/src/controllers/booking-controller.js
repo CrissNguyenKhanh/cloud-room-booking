@@ -117,7 +117,7 @@ export function createBookingController({ bookingService, paymentService, review
         bookingCreateSchema.parse(req.body),
         key,
         req.requestId,
-        { expectedSessionVersion: req.user.sessionVersion },
+        { expectedSessionVersion: req.user.sessionVersion, verifiedIdentity: req.verifiedIdentity },
       );
       await dispatchAfterCommit(result.eventId, req.requestId);
       if (result.replayed) res.set('Idempotency-Replayed', 'true');

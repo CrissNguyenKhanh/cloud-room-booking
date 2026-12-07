@@ -42,8 +42,8 @@ async function membershipQuery(operation) {
 }
 
 export function createMembershipController(repository, identityClient, loyaltyRepository) {
-  async function verifyCustomer(userId, requestId) {
-    const profile = await identityClient.assertActive(userId, requestId).catch((cause) => {
+  async function verifyCustomer(userId, requestId, verifiedIdentity) {
+    const profile = verifiedIdentity ?? await identityClient.assertActive(userId, requestId).catch((cause) => {
       if (cause instanceof ApiError && ['ACCOUNT_LOCKED','ACCOUNT_NOT_AVAILABLE'].includes(cause.code)) throw cause;
       throw new ApiError(503, 'IDENTITY_CHECK_FAILED', 'Chưa thể xác minh tài khoản');
     });
@@ -64,14 +64,14 @@ export function createMembershipController(repository, identityClient, loyaltyRe
     enroll: async (req, res) => {
       const userId = authorize(req, customer);
       enrollmentBody.parse(req.body === undefined ? {} : req.body);
-      await verifyCustomer(userId, req.requestId);
+      await verifyCustomer(userId, req.requestId, req.verifiedIdentity);
       const { membership, created } = await membershipQuery(repository.enroll(userId));
       res.status(created ? 201 : 200).json({ data: membership });
     },
     updateStatus: async (req, res) => {
       const userId = authorize(req, customer);
       const patch = patchBody.parse(req.body);
-      await verifyCustomer(userId, req.requestId);
+      await verifyCustomer(userId, req.requestId, req.verifiedIdentity);
       const result = await membershipQuery(repository.updateStatus(userId, patch.status, patch.expected_version));
       if (!result) {
         if (!await membershipQuery(repository.findOwn(userId))) throw missing();
