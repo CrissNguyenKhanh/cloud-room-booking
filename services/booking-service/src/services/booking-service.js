@@ -153,7 +153,8 @@ export class BookingService {
           const existing = await this.repository.findIdempotent(db, user.id, idempotencyKey, true);
           if (existing) {
             if (existing.request_hash !== requestHash) throw new ApiError(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key đã được dùng với nội dung khác');
-            return { booking: withoutHash(existing), stay: payload.check_in_now ? await this.repository.findStayForBooking(db, existing.id) : null, replayed: true, eventId: null };
+            const booking = payload.check_in_now ? await this.repository.getBookingView(db, existing.id) : withoutHash(existing);
+            return { booking, stay: payload.check_in_now ? await this.repository.findStayForBooking(db, existing.id) : null, replayed: true, eventId: null };
           }
         }
         const room = await this.repository.findActiveRoom(db, payload.room_id);
@@ -184,13 +185,14 @@ export class BookingService {
           }
           stay = await this.repository.createWalkInStay(db, booking.id, room.id, user.id, payload.notes);
         }
-        return { booking, stay, replayed: false, eventId: event.event_id };
+        const currentBooking = stay ? await this.repository.getBookingView(db, booking.id) : booking;
+        return { booking: currentBooking, stay, replayed: false, eventId: event.event_id };
       });
     } catch (error) {
       if (error.code === '23P01') throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Phòng đã được đặt trong khoảng thời gian này');
       if (error.code === '23505' && idempotencyKey) {
         const existing = await this.repository.findIdempotent(this.repository.pool, user.id, idempotencyKey, false);
-        if (existing?.request_hash === requestHash) return { booking: withoutHash(existing),
+        if (existing?.request_hash === requestHash) return { booking: payload.check_in_now ? await this.repository.getBookingView(this.repository.pool, existing.id) : withoutHash(existing),
           stay: payload.check_in_now ? await this.repository.findStayForBooking(this.repository.pool, existing.id) : null,
           replayed: true, eventId: null };
         if (existing) throw new ApiError(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key đã được dùng với nội dung khác');

@@ -507,12 +507,14 @@ export class OperationsRepository {
       FROM current_occupancy, maintenance, period_usage, vacant`, [startDate, endDate]);
     const [floorResult, typeResult] = await Promise.all([
       this.pool.query(`SELECT r.floor, count(DISTINCT r.id)::int AS active_rooms,
-        COALESCE(sum(GREATEST(0, LEAST(b.check_out_date, $2::date) - GREATEST(b.check_in_date, $1::date))), 0)::int AS used_nights
+        COALESCE(sum(GREATEST(0, LEAST(b.check_out_date, $2::date) - GREATEST(b.check_in_date, $1::date)))
+          FILTER (WHERE b.id IS NOT NULL), 0)::int AS used_nights
         FROM booking.rooms r LEFT JOIN booking.bookings b ON b.room_id = r.id AND b.status = 'CONFIRMED'
           AND b.check_in_date < $2::date AND b.check_out_date > $1::date
         WHERE r.active = true GROUP BY r.floor ORDER BY r.floor NULLS LAST`, [startDate, endDate]),
       this.pool.query(`SELECT r.room_type, count(DISTINCT r.id)::int AS active_rooms,
-        COALESCE(sum(GREATEST(0, LEAST(b.check_out_date, $2::date) - GREATEST(b.check_in_date, $1::date))), 0)::int AS used_nights
+        COALESCE(sum(GREATEST(0, LEAST(b.check_out_date, $2::date) - GREATEST(b.check_in_date, $1::date)))
+          FILTER (WHERE b.id IS NOT NULL), 0)::int AS used_nights
         FROM booking.rooms r LEFT JOIN booking.bookings b ON b.room_id = r.id AND b.status = 'CONFIRMED'
           AND b.check_in_date < $2::date AND b.check_out_date > $1::date
         WHERE r.active = true GROUP BY r.room_type ORDER BY r.room_type`, [startDate, endDate])
