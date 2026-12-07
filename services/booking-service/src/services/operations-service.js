@@ -7,6 +7,17 @@ export class OperationsService {
   constructor(repository) { this.repository = repository; }
   getReceptionOverview(date = todayInVietnam()) { return this.repository.getReceptionOverview(date); }
   listHousekeepingTasks(filters) { return this.repository.listHousekeepingTasks(filters); }
+  async createHousekeepingTask(payload, user) {
+    const result = await this.repository.createHousekeepingTask({ ...payload, userId: user.id });
+    if (result.outcome === 'ROOM_NOT_FOUND') throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng');
+    return result.task;
+  }
+  async assignHousekeepingTask(taskId, changes) {
+    const result = await this.repository.assignHousekeepingTask(taskId, changes);
+    if (result.outcome === 'NOT_FOUND') throw new ApiError(404, 'TASK_NOT_FOUND', 'Không tìm thấy nhiệm vụ buồng phòng');
+    if (result.outcome === 'TASK_CLOSED') throw new ApiError(409, 'TASK_CLOSED', 'Không thể phân công lại nhiệm vụ đã đóng');
+    return result.task;
+  }
   async getOperationRooms(filters, role) {
     const result = await this.repository.getOperationRooms(filters);
     if (role === 'HOUSEKEEPING') {

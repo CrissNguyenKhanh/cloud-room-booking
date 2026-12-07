@@ -217,15 +217,63 @@ export class OperationsRepository {
     });
   }
 
-  async listHousekeepingTasks({ status, mine, userId }) {
-    const { rows } = await this.pool.query(`SELECT t.id, t.room_id, r.room_number, r.name AS room_name,
+  async listHousekeepingTasks({ status, mine, userId, assignedTo, taskType, priority, roomId }) {
+    const { rows } = await this.pool.query(`SELECT t.id, t.room_id, r.room_number, r.name AS room_name, r.floor,
       t.stay_id, t.assigned_to, t.task_type, t.priority, t.status, t.notes, t.due_at,
       t.started_at, t.completed_at, t.created_at, t.updated_at
       FROM booking.housekeeping_tasks t JOIN booking.rooms r ON r.id = t.room_id
       WHERE ($1::text IS NULL OR t.status = $1) AND (NOT $2::boolean OR t.assigned_to = $3)
+        AND ($4::text IS NULL OR ($4 = 'UNASSIGNED' AND t.assigned_to IS NULL) OR t.assigned_to = $4)
+        AND ($5::text IS NULL OR t.task_type = $5) AND ($6::text IS NULL OR t.priority = $6)
+        AND ($7::uuid IS NULL OR t.room_id = $7)
       ORDER BY CASE t.priority WHEN 'URGENT' THEN 0 WHEN 'HIGH' THEN 1 WHEN 'NORMAL' THEN 2 ELSE 3 END,
-        t.due_at NULLS LAST, t.created_at`, [status ?? null, mine, userId ?? null]);
+        t.due_at NULLS LAST, t.created_at`,
+    [status ?? null, mine, userId ?? null, assignedTo ?? null, taskType ?? null, priority ?? null, roomId ?? null]);
     return rows;
+  }
+
+  async createHousekeepingTask({ roomId, taskType, priority, assignedTo, dueAt, notes, userId }) {
+    return this.transaction(async (db) => {
+      const { rows: rooms } = await db.query(`SELECT id, room_number, name AS room_name, floor
+        FROM booking.rooms WHERE id = $1`, [roomId]);
+      const room = rooms[0];
+      if (!room) return { outcome: 'ROOM_NOT_FOUND' };
+      const { rows } = await db.query(`INSERT INTO booking.housekeeping_tasks
+        (room_id, task_type, priority, status, assigned_to, due_at, notes, created_by)
+        VALUES ($1, $2, $3, 'PENDING', $4, $5, COALESCE($6, ''), $7)
+        RETURNING id, room_id, stay_id, assigned_to, task_type, priority, status, notes, due_at,
+          started_at, completed_at, created_by, created_at, updated_at`,
+      [roomId, taskType, priority, assignedTo ?? null, dueAt ?? null, notes ?? null, userId]);
+      return { outcome: 'OK', task: { ...rows[0], room_number: room.room_number,
+        room_name: room.room_name, floor: room.floor } };
+    });
+  }
+
+  async assignHousekeepingTask(taskId, changes) {
+    return this.transaction(async (db) => {
+      const { rows: tasks } = await db.query(`SELECT id, status FROM booking.housekeeping_tasks
+        WHERE id = $1 FOR UPDATE`, [taskId]);
+      const task = tasks[0];
+      if (!task) return { outcome: 'NOT_FOUND' };
+      if (['COMPLETED', 'CANCELLED'].includes(task.status)) return { outcome: 'TASK_CLOSED' };
+      const hasAssignedTo = Object.hasOwn(changes, 'assignedTo');
+      const hasPriority = Object.hasOwn(changes, 'priority');
+      const hasDueAt = Object.hasOwn(changes, 'dueAt');
+      const hasNotes = Object.hasOwn(changes, 'notes');
+      const { rows } = await db.query(`UPDATE booking.housekeeping_tasks SET
+        assigned_to = CASE WHEN $2::boolean THEN $3 ELSE assigned_to END,
+        priority = CASE WHEN $4::boolean THEN $5 ELSE priority END,
+        due_at = CASE WHEN $6::boolean THEN $7::timestamptz ELSE due_at END,
+        notes = CASE WHEN $8::boolean THEN COALESCE($9, '') ELSE notes END,
+        updated_at = now() WHERE id = $1
+        RETURNING id, room_id, stay_id, assigned_to, task_type, priority, status, notes, due_at,
+          started_at, completed_at, created_by, created_at, updated_at`,
+      [taskId, hasAssignedTo, changes.assignedTo ?? null, hasPriority, changes.priority ?? null,
+        hasDueAt, changes.dueAt ?? null, hasNotes, changes.notes ?? null]);
+      const { rows: rooms } = await db.query(`SELECT room_number, name AS room_name, floor
+        FROM booking.rooms WHERE id = $1`, [rows[0].room_id]);
+      return { outcome: 'OK', task: { ...rows[0], ...rooms[0] } };
+    });
   }
 
   async updateHousekeepingTaskStatus(taskId, nextStatus, user) {

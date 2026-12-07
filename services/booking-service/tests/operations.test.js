@@ -206,6 +206,81 @@ test('housekeeping status endpoint validates body and task id', async () => {
   assert.equal(malformed.status, 400); assert.equal(malformed.body.error.code, 'VALIDATION_ERROR');
 });
 
+test('creating housekeeping tasks enforces manager RBAC, validates input, checks the room, and returns room details', async () => {
+  const room = { id: roomId, room_number: '101', room_name: 'Garden', floor: 1 };
+  const inserted = { id: taskId, room_id: roomId, task_type: 'STAY_OVER', priority: 'NORMAL', status: 'PENDING',
+    assigned_to: null, due_at: null, notes: '', created_by: userId };
+  const makePool = (roomExists = true) => ({ query: async () => ({ rows: [] }), connect: async () => ({
+    query: async (sql) => sql.includes('FROM booking.rooms WHERE id') ? { rows: roomExists ? [room] : [] }
+      : sql.includes('INSERT INTO booking.housekeeping_tasks') ? { rows: [inserted] } : { rows: [] },
+    release() {},
+  }) });
+  for (const role of ['HOUSEKEEPING', 'RECEPTIONIST', 'CUSTOMER']) {
+    const forbidden = await request(appFor(makePool())).post('/api/v1/operations/housekeeping/tasks')
+      .set('Authorization', `Bearer ${token(role)}`).send({ roomId });
+    assert.equal(forbidden.status, 403); assert.equal(forbidden.body.error.code, 'FORBIDDEN');
+  }
+  const app = appFor(makePool());
+  const invalid = await request(app).post('/api/v1/operations/housekeeping/tasks')
+    .set('Authorization', `Bearer ${token('MANAGER')}`).send({ taskType: 'WRONG' });
+  assert.equal(invalid.status, 400);
+  const missingRoom = await request(appFor(makePool(false))).post('/api/v1/operations/housekeeping/tasks')
+    .set('Authorization', `Bearer ${token('ADMIN')}`).send({ roomId, taskType: 'STAY_OVER' });
+  assert.equal(missingRoom.status, 404); assert.equal(missingRoom.body.error.code, 'ROOM_NOT_FOUND');
+  const created = await request(app).post('/api/v1/operations/housekeeping/tasks')
+    .set('Authorization', `Bearer ${token('MANAGER')}`).send({ roomId, assignedTo: '', notes: null });
+  assert.equal(created.status, 201); assert.equal(created.body.data.status, 'PENDING');
+  assert.equal(created.body.data.task_type, 'STAY_OVER'); assert.equal(created.body.data.room_number, '101');
+  assert.equal(created.body.data.room_name, 'Garden');
+});
+
+test('assigning housekeeping tasks enforces manager RBAC and handles open and closed tasks transactionally', async () => {
+  const makePool = (status = 'PENDING') => ({ query: async () => ({ rows: [] }), connect: async () => ({
+    query: async (sql) => {
+      if (sql.includes('SELECT id, status FROM booking.housekeeping_tasks')) return { rows: [{ id: taskId, status }] };
+      if (sql.includes('UPDATE booking.housekeeping_tasks SET')) return { rows: [{ id: taskId, room_id: roomId,
+        assigned_to: null, task_type: 'STAY_OVER', priority: 'HIGH', status, notes: '', due_at: null }] };
+      if (sql.includes('FROM booking.rooms WHERE id')) return { rows: [{ room_number: '101', room_name: 'Garden', floor: 1 }] };
+      return { rows: [] };
+    }, release() {},
+  }) });
+  for (const role of ['HOUSEKEEPING', 'RECEPTIONIST', 'CUSTOMER']) {
+    const forbidden = await request(appFor(makePool())).patch(`/api/v1/operations/housekeeping/tasks/${taskId}/assign`)
+      .set('Authorization', `Bearer ${token(role)}`).send({ assignedTo: userId });
+    assert.equal(forbidden.status, 403); assert.equal(forbidden.body.error.code, 'FORBIDDEN');
+  }
+  const managerApp = appFor(makePool());
+  const badId = await request(managerApp).patch('/api/v1/operations/housekeeping/tasks/not-a-uuid/assign')
+    .set('Authorization', `Bearer ${token('MANAGER')}`).send({ assignedTo: userId });
+  assert.equal(badId.status, 400);
+  for (const status of ['COMPLETED', 'CANCELLED']) {
+    const closed = await request(appFor(makePool(status))).patch(`/api/v1/operations/housekeeping/tasks/${taskId}/assign`)
+      .set('Authorization', `Bearer ${token('ADMIN')}`).send({ assignedTo: userId });
+    assert.equal(closed.status, 409); assert.equal(closed.body.error.code, 'TASK_CLOSED');
+  }
+  const assigned = await request(managerApp).patch(`/api/v1/operations/housekeeping/tasks/${taskId}/assign`)
+    .set('Authorization', `Bearer ${token('MANAGER')}`).send({ assignedTo: '', priority: 'HIGH' });
+  assert.equal(assigned.status, 200); assert.equal(assigned.body.data.room_number, '101');
+  assert.equal(assigned.body.data.priority, 'HIGH');
+});
+
+test('housekeeping task list accepts assignee, type, priority and room filters without guest data', async () => {
+  const calls = [];
+  const pool = { query: async (sql, values) => {
+    calls.push({ sql, values });
+    if (sql.includes('FROM booking.housekeeping_tasks t')) return { rows: [{ id: taskId, room_number: '101', room_name: 'Garden', floor: 1, task_type: 'CHECKOUT_CLEAN', priority: 'HIGH', status: 'PENDING' }] };
+    return { rows: [] };
+  } };
+  const app = appFor(pool);
+  const filtered = await request(app).get(`/api/v1/operations/housekeeping/tasks?assignedTo=UNASSIGNED&taskType=CHECKOUT_CLEAN&priority=HIGH&roomId=${roomId}`)
+    .set('Authorization', `Bearer ${token('MANAGER')}`);
+  assert.equal(filtered.status, 200); assert.equal(filtered.body.data[0].floor, 1);
+  assert.deepEqual(calls.at(-1).values, [null, false, null, 'UNASSIGNED', 'CHECKOUT_CLEAN', 'HIGH', roomId]);
+  const myTasks = await request(app).get('/api/v1/operations/housekeeping/tasks?mine=true')
+    .set('Authorization', `Bearer ${token('HOUSEKEEPING')}`);
+  assert.equal(myTasks.status, 200); assert.equal(calls.at(-1).values[1], true); assert.equal(calls.at(-1).values[2], userId);
+});
+
 test('service maps repository ownership and transition outcomes to API errors', async () => {
   const service = new OperationsService({
     updateHousekeepingTaskStatus: async () => ({ outcome: 'FORBIDDEN' }),

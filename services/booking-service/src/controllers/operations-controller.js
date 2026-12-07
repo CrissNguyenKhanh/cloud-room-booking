@@ -5,10 +5,25 @@ import { ApiError } from '../utils/errors.js';
 const overviewQuery = z.object({ date: z.iso.date().optional() }).strict();
 const taskQuery = z.object({
   status: z.enum(['PENDING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED']).optional(),
-  mine: z.enum(['true', 'false']).optional()
+  mine: z.enum(['true', 'false']).optional(),
+  assignedTo: z.string().trim().min(1).max(200).optional(),
+  taskType: z.enum(['CHECKOUT_CLEAN', 'STAY_OVER', 'DEEP_CLEAN', 'INSPECTION']).optional(),
+  priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).optional(),
+  roomId: z.uuid().optional(),
 }).strict();
 const taskId = z.uuid();
 const statusBody = z.object({ status: z.enum(['IN_PROGRESS', 'COMPLETED', 'CANCELLED']) }).strict();
+const taskBody = z.object({
+  roomId: z.uuid(), taskType: z.enum(['CHECKOUT_CLEAN', 'STAY_OVER', 'DEEP_CLEAN', 'INSPECTION']).default('STAY_OVER'),
+  priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).default('NORMAL'),
+  assignedTo: z.string().trim().max(200).nullable().optional(),
+  dueAt: z.iso.datetime({ offset: true }).nullable().optional(), notes: z.string().max(2000).nullable().optional(),
+}).strict();
+const assignBody = z.object({
+  assignedTo: z.string().trim().max(200).nullable().optional(),
+  priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']).optional(),
+  dueAt: z.iso.datetime({ offset: true }).nullable().optional(), notes: z.string().max(2000).nullable().optional(),
+}).strict().refine((value) => Object.keys(value).length > 0, 'Cần ít nhất một trường để cập nhật');
 const roomsQuery = z.object({
   floor: z.coerce.number().int().min(-10).max(200).optional(),
   housekeepingStatus: z.enum(['CLEAN', 'DIRTY', 'CLEANING', 'INSPECTED']).optional(),
@@ -47,8 +62,21 @@ export function createOperationsController({ service }) {
     receptionOverview: async (req, res) => res.json({ data: await service.getReceptionOverview(overviewQuery.parse(req.query).date) }),
     housekeepingTasks: async (req, res) => {
       const query = taskQuery.parse(req.query);
-      res.json({ data: await service.listHousekeepingTasks({ status: query.status, mine: query.mine === 'true',
-        userId: req.user.role === 'HOUSEKEEPING' ? req.user.id : undefined }) });
+      const mine = req.user.role === 'HOUSEKEEPING' && query.mine === 'true';
+      res.json({ data: await service.listHousekeepingTasks({ ...query, mine,
+        userId: mine ? req.user.id : undefined }) });
+    },
+    createHousekeepingTask: async (req, res) => {
+      const payload = taskBody.parse(req.body);
+      const data = await service.createHousekeepingTask({ ...payload,
+        assignedTo: payload.assignedTo?.trim() || null }, req.user);
+      res.status(201).json({ data });
+    },
+    assignHousekeepingTask: async (req, res) => {
+      const payload = assignBody.parse(req.body);
+      const changes = { ...payload };
+      if (Object.hasOwn(changes, 'assignedTo')) changes.assignedTo = changes.assignedTo?.trim() || null;
+      res.json({ data: await service.assignHousekeepingTask(taskId.parse(req.params.taskId), changes) });
     },
     updateHousekeepingTaskStatus: async (req, res) => {
       const data = await service.updateHousekeepingTaskStatus(taskId.parse(req.params.taskId), statusBody.parse(req.body).status, req.user);
