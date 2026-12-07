@@ -14,16 +14,26 @@ async function call(base, path, { token, method = 'GET', body, headers, status =
     body: body === undefined ? undefined : JSON.stringify(body),
     signal: AbortSignal.timeout(12000),
   });
-  assert.equal(res.status, status, method + ' ' + path.split('?')[0]);
-  return res.json();
+  const data = await res.json();
+  if (res.status !== status) {
+    const code = data.error?.code;
+    const error = new Error('Unexpected integration HTTP status');
+    error.code = /^\w{1,24}$/.test(code ?? '') ? 'HTTP_' + res.status + '_' + code : 'HTTP_' + res.status;
+    throw error;
+  }
+  return data;
 }
 
 export async function verifyIntegrationBrowser({ browser, login, primary, backend, sql, credentials, pageWidth }) {
   const managerEmail = 'integration-manager@example.test';
   const receptionEmail = 'integration-reception@example.test';
-  const roleLogin = async (email) => (await call(identity, '/api/v1/auth/login', {
-    method: 'POST', body: { email, password: credentials.password },
-  })).data;
+  const roleLogin = async (email) => {
+    const { data: session } = await call(identity, '/api/v1/auth/login', {
+      method: 'POST', body: { email, password: credentials.password },
+    });
+    const { data: user } = await call(identity, '/api/v1/users/me', { token:session.access_token });
+    return { ...session, user };
+  };
   let admin, manager, reception;
   await runCase(['014/TC-03'], 'live Identity staff provisioning, JWT expiry, locking, revocation and role changes', async () => {
     admin = (await roleLogin('staff@example.test')).access_token;
