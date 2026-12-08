@@ -49,11 +49,20 @@ export class BookingRepository {
           SELECT 1 FROM booking.bookings b
           WHERE b.room_id = r.id AND b.status = 'CONFIRMED'
             AND daterange(b.check_in_date, b.check_out_date, '[)') && daterange($5::date, $6::date, '[)')))
+        AND ($9::jsonb IS NULL OR r.equipment @> $9::jsonb)
       ORDER BY r.featured DESC, r.price_per_night, r.room_number
       LIMIT $7 OFFSET $8`,
     [filters.guests ?? null, filters.roomType ?? null, filters.minPrice ?? null, filters.maxPrice ?? null,
-      filters.checkIn ?? null, filters.checkOut ?? null, filters.limit, (filters.page - 1) * filters.limit]);
+      filters.checkIn ?? null, filters.checkOut ?? null, filters.limit, (filters.page - 1) * filters.limit,
+      filters.amenities?.length ? JSON.stringify(filters.amenities) : null]);
     return { rooms: rows.map(({ total_count: _total, ...room }) => room), total: rows[0]?.total_count ?? 0 };
+  }
+  // Tiện nghi không trùng lặp của các phòng đang hoạt động, dùng cho bộ lọc.
+  async listAmenities() {
+    const { rows } = await this.pool.query(`SELECT DISTINCT a.name
+      FROM booking.rooms r CROSS JOIN LATERAL jsonb_array_elements_text(r.equipment) AS a(name)
+      WHERE r.active = true ORDER BY a.name`);
+    return rows.map((row) => row.name);
   }
   async isRoomAvailable(roomId, checkIn, checkOut) {
     const { rows } = await this.pool.query(`SELECT NOT EXISTS (

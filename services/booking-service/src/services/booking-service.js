@@ -16,7 +16,7 @@ export class BookingService {
     const nights = hasStay ? nightsBetween(query.check_in, query.check_out) : null;
     const { rooms, total } = await this.repository.searchRooms({
       checkIn: query.check_in, checkOut: query.check_out, guests: query.guests, roomType: query.room_type,
-      minPrice: query.min_price, maxPrice: query.max_price, page: query.page, limit: query.limit
+      minPrice: query.min_price, maxPrice: query.max_price, amenities: query.amenities, page: query.page, limit: query.limit
     });
     const data = hasStay
       ? rooms.map((room) => ({ ...room, nights, total_price: room.price_per_night * nights, available: true }))
@@ -24,6 +24,11 @@ export class BookingService {
     const meta = { page: query.page, limit: query.limit, total };
     if (hasStay) Object.assign(meta, { check_in: query.check_in, check_out: query.check_out, nights });
     return { data, meta };
+  }
+
+  // Danh sách tiện nghi hiện có (từ phòng đang hoạt động) để frontend dựng bộ lọc.
+  async listAmenities() {
+    return { data: await this.repository.listAmenities() };
   }
 
   async getRoomDetail(id, { check_in: checkIn, check_out: checkOut }) {

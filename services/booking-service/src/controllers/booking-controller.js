@@ -36,8 +36,18 @@ function validateStay(value, ctx) {
   else if (nights > MAX_NIGHTS) ctx.addIssue({ code: 'custom', path: ['check_out'], message: `Tối đa ${MAX_NIGHTS} đêm mỗi lần đặt` });
 }
 const stayQuerySchema = z.object({ check_in: z.iso.date().optional(), check_out: z.iso.date().optional() }).superRefine(validateStay);
+// Tiện nghi: nhận `amenities=A,B` hoặc `amenities=A&amenities=B`; phòng phải có TẤT CẢ tiện nghi được chọn.
+const amenitiesParam = z.preprocess(
+  (value) => {
+    if (value === undefined) return undefined;
+    const list = (Array.isArray(value) ? value : [value]).flatMap((item) => String(item).split(',')).map((item) => item.trim()).filter(Boolean);
+    return list.length ? [...new Set(list)] : undefined;
+  },
+  z.array(z.string().max(100)).max(10, 'Tối đa 10 tiện nghi mỗi lần lọc').optional()
+);
 const searchQuerySchema = z.object({
   check_in: z.iso.date().optional(), check_out: z.iso.date().optional(),
+  amenities: amenitiesParam,
   guests: z.coerce.number().int().min(1).max(20).optional(),
   room_type: z.string().trim().toLowerCase().min(1).max(50).optional(),
   min_price: z.coerce.number().int().min(0).optional(), max_price: z.coerce.number().int().min(0).optional(),
@@ -111,6 +121,7 @@ export function createBookingController({ bookingService, paymentService, review
   return {
     // ----- Phòng (công khai) -----
     listRooms: async (_req, res) => res.json({ data: await repository.listRooms() }),
+    listAmenities: async (_req, res) => res.json(await bookingService.listAmenities()),
     searchRooms: async (req, res) => res.json(await bookingService.searchRooms(searchQuerySchema.parse(req.query))),
     getRoom: async (req, res) => {
       const room = await bookingService.getRoomDetail(uuid.parse(req.params.id), stayQuerySchema.parse(req.query));

@@ -19,6 +19,10 @@ export function createRoutes({ controller, mediaController, reviewController, po
   router.get("/api/v1/rooms", asyncHandler(controller.listRooms));
   router.get("/api/v1/rooms/search", asyncHandler(controller.searchRooms));
   router.get(
+    "/api/v1/rooms/amenities",
+    asyncHandler(controller.listAmenities),
+  );
+  router.get(
     "/api/v1/rooms/:id/media",
     asyncHandler(mediaController.listPublicMedia),
   );
