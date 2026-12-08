@@ -168,7 +168,7 @@ export class BookingService {
           roomId: payload.room_id, userId: user.id, checkInDate: payload.check_in_date, checkOutDate: payload.check_out_date,
           guests: payload.guests, nights, pricePerNight: room.price_per_night, totalPrice: room.price_per_night * nights,
           bookingCode: `BK-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`,
-          idempotencyKey: idempotencyKey ?? null, requestHash,
+          idempotencyKey: idempotencyKey || `walkin-${randomUUID()}`, requestHash,
         });
         const event = await this.repository.insertOutbox(db, { eventType: 'BOOKING_CREATED', aggregateId: booking.id,
           userId: user.id, payload: { booking_id: booking.id, booking_code: booking.booking_code, room_id: booking.room_id,
