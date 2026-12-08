@@ -78,6 +78,8 @@ export const requireAnyRole = (roles) => {
   };
 };
 
+export const requireRoles = (...roles) => requireAnyRole(roles);
+
 export const requirePermission = (permission) => (req, _res, next) => {
   if (!req.user) return next(new ApiError(401, 'AUTH_REQUIRED', 'Yêu cầu xác thực'));
   return hasPermission(req.user.role, permission)

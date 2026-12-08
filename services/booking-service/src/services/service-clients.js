@@ -33,6 +33,22 @@ export function createIdentityClient(config) {
         throw new ApiError(401, 'SESSION_REVOKED', 'Phiên đăng nhập đã hết hiệu lực, vui lòng đăng nhập lại');
       }
       return data;
+    },
+    async listHousekeepingStaff(requestId) {
+      const response = await fetchWithTimeout(`${config.identityServiceUrl}/internal/v1/staff/housekeeping`, {
+        headers: { 'X-Service-Key': config.internalServiceKey, 'X-Request-Id': requestId }
+      }, config.identityTimeoutMs);
+      if (!response.ok) {
+        const error = new ApiError(
+          response.status >= 500 ? 503 : response.status,
+          'IDENTITY_STAFF_LOOKUP_FAILED',
+          'Không thể tải danh sách nhân viên buồng phòng',
+        );
+        error.transient = response.status >= 500 || response.status === 429;
+        throw error;
+      }
+      const { data } = await response.json();
+      return Array.isArray(data) ? data : [];
     }
   };
 }

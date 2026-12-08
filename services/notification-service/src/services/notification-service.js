@@ -40,7 +40,7 @@ function buildCancelledAdminMessage({ bookingCode, roomName, reason }) {
 }
 
 function isAdminVisibleEvent(event, payload) {
-  if (event.event_type === 'BOOKING_CREATED') return true;
+  if (event.event_type === 'BOOKING_CREATED' || event.event_type === 'STAY_CHECKED_OUT') return true;
   return event.event_type === 'BOOKING_CANCELLED' && isCustomerCancelledBy(payload.cancelled_by);
 }
 
@@ -116,6 +116,25 @@ export function buildNotificationPayload(event) {
       }));
     }
     return notificationPayload;
+  }
+
+  if (event.event_type === 'STAY_CHECKED_OUT') {
+    const bookingCode = trimmedString(payload.booking_code ?? payload.bookingCode);
+    const roomName = trimmedString(payload.room_name ?? payload.roomName);
+    const roomNumber = trimmedString(payload.room_number ?? payload.roomNumber);
+    const roomLabel = roomNumber && roomName ? `${roomNumber} (${roomName})` : (roomName || roomNumber);
+    const subject = bookingCode ? `Đơn ${bookingCode}` : 'Kỳ lưu trú của bạn';
+    const roomPart = roomLabel ? ` tại phòng ${roomLabel}` : '';
+    return {
+      ...payload,
+      title: payload.title ?? 'Đã hoàn tất trả phòng',
+      message: payload.message ?? `${subject}${roomPart} đã hoàn tất trả phòng. Cảm ơn bạn đã lưu trú tại CloudStay.`,
+      admin_title: callerText(payload.admin_title, 'Khách đã trả phòng'),
+      admin_message: callerText(
+        payload.admin_message,
+        `${bookingCode ? `Đơn ${bookingCode}` : 'Một kỳ lưu trú'}${roomPart} vừa hoàn tất trả phòng và đã tạo nhiệm vụ dọn phòng.`,
+      ),
+    };
   }
 
   return payload;

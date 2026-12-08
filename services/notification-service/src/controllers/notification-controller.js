@@ -3,7 +3,7 @@ import { z } from "zod";
 const eventSchema = z
   .object({
     event_id: z.uuid(),
-    event_type: z.enum(["BOOKING_CREATED", "BOOKING_CANCELLED"]),
+    event_type: z.enum(["BOOKING_CREATED", "BOOKING_CANCELLED", "STAY_CHECKED_OUT"]),
     aggregate_id: z.uuid(),
     user_id: z.uuid(),
     payload: z.record(z.string(), z.unknown()),

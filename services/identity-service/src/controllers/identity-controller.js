@@ -376,5 +376,17 @@ export function createIdentityController(service, repository, config = {}, { ava
         },
       });
     },
+    internalHousekeepingStaff: async (_req, res) => {
+      const staff = repository.listActiveStaffByRoles
+        ? await repository.listActiveStaffByRoles(['HOUSEKEEPING'])
+        : [];
+      res.json({
+        data: staff.map((member) => ({
+          id: member.id,
+          full_name: member.full_name,
+          role: normalizeRole(member.role) ?? member.role,
+        })),
+      });
+    },
   };
 }

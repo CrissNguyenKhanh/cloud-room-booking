@@ -266,3 +266,31 @@ test('NotificationRepository SQL queries and migration 003 are properly paramete
   assert.match(migrationSql, /notifications_user_unread_idx/);
   assert.match(migrationSql, /notifications_type_created_idx/);
 });
+
+test('notification service accepts STAY_CHECKED_OUT events with Vietnamese guest and admin copy', async () => {
+  const repository = new RichNotificationRepository();
+  const app = createApp({ pool: readyPool, config, repository });
+
+  const response = await request(app)
+    .post('/internal/v1/events')
+    .set('X-Service-Key', config.internalServiceKey)
+    .send({
+      event_id: '44444444-4444-4444-8444-444444444444',
+      event_type: 'STAY_CHECKED_OUT',
+      aggregate_id: aggregateId,
+      user_id: customerA,
+      payload: {
+        stayId: aggregateId,
+        bookingId: aggregateId,
+        booking_code: 'BK-OPS-01',
+        room_number: '801',
+        room_name: 'Deluxe Skyline',
+      },
+    });
+  assert.equal(response.status, 201);
+  assert.equal(response.body.data.type, 'STAY_CHECKED_OUT');
+  assert.equal(response.body.data.admin_visible, true);
+  assert.equal(response.body.data.payload.title, 'Đã hoàn tất trả phòng');
+  assert.match(response.body.data.payload.message, /BK-OPS-01/);
+  assert.equal(response.body.data.payload.admin_title, 'Khách đã trả phòng');
+});

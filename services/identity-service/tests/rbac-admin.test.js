@@ -147,6 +147,14 @@ class InMemoryIdentityRepository {
     return { id: user.id, role: user.role, status: user.status, session_version: user.session_version };
   }
 
+  async listActiveStaffByRoles(roles = ['HOUSEKEEPING']) {
+    const allowed = new Set(roles.map((r) => normalizeRole(r)).filter(Boolean));
+    return [...this.users.values()]
+      .filter((u) => u.status === 'ACTIVE' && allowed.has(normalizeRole(u.role)))
+      .sort((a, b) => a.full_name.localeCompare(b.full_name))
+      .map((u) => ({ id: u.id, full_name: u.full_name, role: normalizeRole(u.role) }));
+  }
+
   async findCredentialsById(id) {
     return this.users.get(id) || null;
   }
@@ -864,4 +872,24 @@ test('UserRepository SQL queries parameterize search/filters and lock active adm
   assert.match(migrationSql, /'CUSTOMER', 'RECEPTIONIST', 'HOUSEKEEPING', 'SUPPORT', 'MANAGER', 'ADMIN'/);
   assert.match(migrationSql, /identity\.audit_logs/);
   assert.match(migrationSql, /identity\.system_settings/);
+});
+
+test('internal housekeeping staff endpoint requires service key and exposes only minimal active HOUSEKEEPING fields', async () => {
+  const { app, repository } = fixture();
+  const hkActive = repository.addSeedUser({ email: 'hk1@cloudstay.vn', full_name: 'Lan Buồng phòng', role: 'HOUSEKEEPING', status: 'ACTIVE', phone: '0901112222' });
+  repository.addSeedUser({ email: 'hk.locked@cloudstay.vn', full_name: 'Locked HK', role: 'HOUSEKEEPING', status: 'LOCKED' });
+  repository.addSeedUser({ email: 'mgr@cloudstay.vn', full_name: 'Manager One', role: 'MANAGER', status: 'ACTIVE' });
+  repository.addSeedUser({ email: 'adm@cloudstay.vn', full_name: 'Admin One', role: 'ADMIN', status: 'ACTIVE' });
+
+  const noKey = await request(app).get('/internal/v1/staff/housekeeping');
+  assert.equal(noKey.status, 401);
+
+  const res = await request(app)
+    .get('/internal/v1/staff/housekeeping')
+    .set('X-Service-Key', config.internalServiceKey);
+  assert.equal(res.status, 200);
+  assert.deepEqual(res.body.data, [{ id: hkActive.id, full_name: 'Lan Buồng phòng', role: 'HOUSEKEEPING' }]);
+  assert.equal('email' in res.body.data[0], false);
+  assert.equal('phone' in res.body.data[0], false);
+  assert.equal('password_hash' in res.body.data[0], false);
 });
