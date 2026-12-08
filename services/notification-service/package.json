@@ -11,7 +11,7 @@
     "dev": "node --watch src/server.js",
     "migrate": "node scripts/migrate.js",
     "test": "node --test --test-reporter=spec",
-    "check": "node --check src/server.js && node --check src/app.js && node --check src/middleware/auth.js && node --check src/services/notification-service.js && node --check src/realtime/notification-websocket.js"
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/config/env.js && node --check src/config/database.js && node --check src/config/rbac.js && node --check src/middleware/auth.js && node --check src/middleware/error-handler.js && node --check src/middleware/request-context.js && node --check src/repositories/notification-repository.js && node --check src/services/notification-service.js && node --check src/controllers/notification-controller.js && node --check src/routes/index.js && node --check src/realtime/notification-websocket.js && node --check src/utils/errors.js && node --check scripts/migrate.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
