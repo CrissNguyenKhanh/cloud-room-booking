@@ -17,6 +17,7 @@ function toPublicUser(row) {
     session_version: _sessionVersion,
     password_updated_at: _passwordUpdatedAt,
     last_login_at: _lastLoginAt,
+    avatar_public_id: _avatarPublicId,
     total_count: _totalCount,
     ...rest
   } = row;
@@ -107,7 +108,7 @@ export class UserRepository {
 
   async findCredentialsById(id) {
     const { rows } = await this.pool.query(
-      `SELECT id, email, password_hash, role, status, session_version
+      `SELECT id, email, password_hash, role, status, session_version, avatar_url, avatar_public_id
        FROM identity.users WHERE id = $1`,
       [id],
     );
@@ -132,6 +133,9 @@ export class UserRepository {
       if (Object.prototype.hasOwnProperty.call(patch, field) && patch[field] !== undefined) {
         values.push(patch[field]);
         assignments.push(`${column} = $${values.length}`);
+        if (field === 'avatar_url') {
+          assignments.push('avatar_public_id = NULL');
+        }
       }
     }
 
@@ -147,6 +151,265 @@ export class UserRepository {
       values,
     );
     return toPublicUser(rows[0]);
+  }
+
+  async updateAvatar(id, { avatarUrl, avatarPublicId = null }, { actorId = id, requestId = null } = {}) {
+    return this.transaction(async (db) => {
+      const { rows: [current] } = await db.query(
+        `SELECT id, avatar_public_id FROM identity.users WHERE id = $1 FOR UPDATE`,
+        [id],
+      );
+      if (!current) return null;
+
+      const { rows: [updated] } = await db.query(
+        `UPDATE identity.users
+         SET avatar_url = $2,
+             avatar_public_id = $3,
+             updated_at = now()
+         WHERE id = $1
+         RETURNING ${PUBLIC_USER_COLUMNS}`,
+        [id, avatarUrl, avatarPublicId],
+      );
+
+      await this.insertAuditLog(db, {
+        actorId,
+        action: avatarUrl ? 'USER_AVATAR_UPDATED' : 'USER_AVATAR_REMOVED',
+        targetType: 'user',
+        targetId: id,
+        requestId,
+        metadata: { has_avatar: Boolean(avatarUrl) },
+      });
+
+    return {
+      user: toPublicUser(updated),
+      previousAvatarPublicId: current.avatar_public_id ?? null,
+    };
+  });
+}
+
+  async authenticateGoogleIdentity({ sub, email, emailVerified = true, fullName, avatarUrl = null, requestId = null }) {
+    if (!emailVerified) {
+      return { outcome: 'EMAIL_NOT_VERIFIED' };
+    }
+    const normalizedEmail = email.trim().toLowerCase();
+
+    return this.transaction(async (db) => {
+      const { rows: [linkedIdentity] } = await db.query(
+        `SELECT oi.id AS oauth_id, oi.user_id, u.id, u.email, u.full_name, u.phone, u.avatar_url,
+                u.preferred_language, u.role, u.status, u.session_version, u.created_at, u.updated_at
+         FROM identity.oauth_identities oi
+         JOIN identity.users u ON u.id = oi.user_id
+         WHERE oi.provider = 'google' AND oi.provider_user_id = $1
+         FOR UPDATE OF u`,
+        [sub],
+      );
+
+      if (linkedIdentity) {
+        if (linkedIdentity.status !== 'ACTIVE') {
+          return { outcome: 'ACCOUNT_LOCKED' };
+        }
+        await db.query(
+          `UPDATE identity.oauth_identities
+           SET email = $2,
+               email_verified = true,
+               last_login_at = now(),
+               updated_at = now()
+           WHERE id = $1`,
+          [linkedIdentity.oauth_id, normalizedEmail],
+        );
+        await db.query(`UPDATE identity.users SET last_login_at = now() WHERE id = $1`, [linkedIdentity.user_id]);
+        await this.insertAuditLog(db, {
+          actorId: linkedIdentity.user_id,
+          action: 'USER_GOOGLE_LOGIN',
+          targetType: 'user',
+          targetId: linkedIdentity.user_id,
+          requestId,
+          metadata: { provider: 'google', linked: true },
+        });
+        return {
+          outcome: 'OK',
+          isNewUser: false,
+          user: {
+            ...toPublicUser(linkedIdentity),
+            session_version: Number(linkedIdentity.session_version ?? 1),
+          },
+        };
+      }
+
+      const { rows: [existingUser] } = await db.query(
+        `SELECT id, email, full_name, phone, avatar_url, preferred_language,
+                role, status, session_version, created_at, updated_at
+         FROM identity.users
+         WHERE email = $1
+         FOR UPDATE`,
+        [normalizedEmail],
+      );
+
+      if (existingUser) {
+        if (existingUser.status !== 'ACTIVE') {
+          return { outcome: 'ACCOUNT_LOCKED' };
+        }
+        const normalizedRole = normalizeRole(existingUser.role) ?? existingUser.role;
+        if (normalizedRole !== 'CUSTOMER') {
+          return { outcome: 'OAUTH_STAFF_LINK_FORBIDDEN' };
+        }
+
+        const { rows: existingOAuthRows } = await db.query(
+          `SELECT id, provider_user_id FROM identity.oauth_identities
+           WHERE user_id = $1 AND provider = 'google'`,
+          [existingUser.id],
+        );
+        if (existingOAuthRows.length > 0 && existingOAuthRows[0].provider_user_id !== sub) {
+          return { outcome: 'OAUTH_ACCOUNT_CONFLICT' };
+        }
+
+        await db.query(
+          `INSERT INTO identity.oauth_identities
+             (user_id, provider, provider_user_id, email, email_verified, last_login_at)
+           VALUES ($1, 'google', $2, $3, true, now())`,
+          [existingUser.id, sub, normalizedEmail],
+        );
+
+        const nextAvatarUrl = existingUser.avatar_url || avatarUrl || null;
+        const { rows: [updated] } = await db.query(
+          `UPDATE identity.users
+           SET avatar_url = COALESCE(avatar_url, $2),
+               last_login_at = now(),
+               updated_at = now()
+           WHERE id = $1
+           RETURNING ${PUBLIC_USER_COLUMNS}, session_version`,
+          [existingUser.id, nextAvatarUrl],
+        );
+
+        await this.insertAuditLog(db, {
+          actorId: existingUser.id,
+          action: 'USER_GOOGLE_LINKED',
+          targetType: 'user',
+          targetId: existingUser.id,
+          requestId,
+          metadata: { provider: 'google' },
+        });
+
+        return {
+          outcome: 'OK',
+          isNewUser: false,
+          user: {
+            ...toPublicUser(updated),
+            session_version: Number(updated.session_version ?? 1),
+          },
+        };
+      }
+
+      const { rows: [created] } = await db.query(
+        `INSERT INTO identity.users
+           (email, password_hash, full_name, avatar_url, auth_provider, role, status, last_login_at)
+         VALUES ($1, NULL, $2, $3, 'google', 'CUSTOMER', 'ACTIVE', now())
+         RETURNING ${PUBLIC_USER_COLUMNS}, session_version`,
+        [normalizedEmail, fullName.trim().slice(0, 100), avatarUrl],
+      );
+
+      await db.query(
+        `INSERT INTO identity.oauth_identities
+           (user_id, provider, provider_user_id, email, email_verified, last_login_at)
+         VALUES ($1, 'google', $2, $3, true, now())`,
+        [created.id, sub, normalizedEmail],
+      );
+
+      await this.insertAuditLog(db, {
+        actorId: created.id,
+        action: 'USER_GOOGLE_REGISTERED',
+        targetType: 'user',
+        targetId: created.id,
+        requestId,
+        metadata: { provider: 'google', role: 'CUSTOMER' },
+      });
+
+      return {
+        outcome: 'OK',
+        isNewUser: true,
+        user: {
+          ...toPublicUser(created),
+          session_version: Number(created.session_version ?? 1),
+        },
+      };
+    });
+  }
+
+  async createPasswordResetToken(userId, { tokenHash, expiresAt, requestedIp = null, requestId = null } = {}) {
+    return this.transaction(async (db) => {
+      await db.query(
+        `UPDATE identity.password_reset_tokens
+         SET used_at = now()
+         WHERE user_id = $1 AND used_at IS NULL`,
+        [userId],
+      );
+
+      await db.query(
+        `INSERT INTO identity.password_reset_tokens (user_id, token_hash, expires_at, requested_ip)
+         VALUES ($1, $2, $3, $4)`,
+        [userId, tokenHash, expiresAt, requestedIp],
+      );
+
+      await this.insertAuditLog(db, {
+        actorId: userId,
+        action: 'PASSWORD_RESET_REQUESTED',
+        targetType: 'user',
+        targetId: userId,
+        requestId,
+        metadata: { ttl_expires_at: expiresAt instanceof Date ? expiresAt.toISOString() : expiresAt },
+      });
+    });
+  }
+
+  async resetPasswordWithToken(tokenHash, passwordHash, { requestId = null } = {}) {
+    return this.transaction(async (db) => {
+      const { rows: [record] } = await db.query(
+        `SELECT t.id AS token_id, t.user_id, t.expires_at, t.used_at, u.status
+         FROM identity.password_reset_tokens t
+         JOIN identity.users u ON u.id = t.user_id
+         WHERE t.token_hash = $1
+         FOR UPDATE OF t, u`,
+        [tokenHash],
+      );
+      if (!record || record.used_at) {
+        return { outcome: 'INVALID_RESET_TOKEN' };
+      }
+      if (new Date(record.expires_at).getTime() <= Date.now()) {
+        return { outcome: 'INVALID_RESET_TOKEN' };
+      }
+      if (record.status !== 'ACTIVE') {
+        return { outcome: 'ACCOUNT_LOCKED' };
+      }
+
+      const { rows: [updatedUser] } = await db.query(
+        `UPDATE identity.users
+         SET password_hash = $2,
+             password_updated_at = now(),
+             session_version = session_version + 1,
+             updated_at = now()
+         WHERE id = $1
+         RETURNING id, session_version, password_updated_at`,
+        [record.user_id, passwordHash],
+      );
+
+      await db.query(
+        `UPDATE identity.password_reset_tokens
+         SET used_at = now()
+         WHERE user_id = $1 AND used_at IS NULL`,
+        [record.user_id],
+      );
+
+      await this.insertAuditLog(db, {
+        actorId: record.user_id,
+        action: 'PASSWORD_RESET_COMPLETED',
+        targetType: 'user',
+        targetId: record.user_id,
+        requestId,
+        metadata: { session_version: updatedUser.session_version },
+      });
+
+      return { outcome: 'OK', user: updatedUser };
+    });
   }
 
   async updatePassword(id, passwordHash, { actorId = id, requestId = null } = {}) {

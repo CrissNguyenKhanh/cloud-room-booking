@@ -4,6 +4,73 @@ import { ApiError } from '../utils/errors.js';
 import { hasPermission, normalizeRole } from '../config/rbac.js';
 
 /**
+ * Verifies a Bearer JWT token and enforces live database status + session_version.
+ */
+export async function verifyJwtTokenAndSession(token, config, repository = null) {
+  if (typeof token !== 'string' || !token) {
+    throw new ApiError(401, 'AUTH_REQUIRED', 'Yêu cầu JWT hợp lệ');
+  }
+
+  let claims;
+  try {
+    claims = jwt.verify(token, config.jwtSecret, {
+      algorithms: ['HS256'],
+      issuer: config.jwtIssuer,
+      audience: config.jwtAudience,
+    });
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(401, 'INVALID_TOKEN', 'JWT không hợp lệ hoặc đã hết hạn');
+  }
+
+  if (!claims || typeof claims.sub !== 'string' || !claims.sub) {
+    throw new ApiError(401, 'INVALID_TOKEN', 'JWT không hợp lệ hoặc đã hết hạn');
+  }
+
+  const normalizedClaimRole = normalizeRole(claims.role);
+  if (!normalizedClaimRole) {
+    throw new ApiError(401, 'INVALID_TOKEN', 'Vai trò trong JWT không hợp lệ');
+  }
+
+  if (claims.status !== 'ACTIVE') {
+    throw new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khóa');
+  }
+
+  const tokenSessionVersion = claims.sv === undefined ? 1 : Number(claims.sv);
+  if (!Number.isInteger(tokenSessionVersion) || tokenSessionVersion < 1) {
+    throw new ApiError(401, 'INVALID_TOKEN', 'Phiên đăng nhập trong JWT không hợp lệ');
+  }
+
+  let resolvedRole = normalizedClaimRole;
+  let resolvedStatus = claims.status;
+  let resolvedSessionVersion = tokenSessionVersion;
+
+  if (repository?.findAuthStateById) {
+    const account = await repository.findAuthStateById(claims.sub);
+    if (!account) {
+      throw new ApiError(401, 'INVALID_TOKEN', 'Phiên đăng nhập không còn hợp lệ');
+    }
+    if (account.status !== 'ACTIVE') {
+      throw new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khóa');
+    }
+    const currentSv = Number(account.session_version ?? 1);
+    if (tokenSessionVersion !== currentSv) {
+      throw new ApiError(401, 'SESSION_REVOKED', 'Phiên đăng nhập đã hết hiệu lực, vui lòng đăng nhập lại');
+    }
+    resolvedRole = normalizeRole(account.role) ?? normalizedClaimRole;
+    resolvedStatus = account.status;
+    resolvedSessionVersion = currentSv;
+  }
+
+  return {
+    id: claims.sub,
+    role: resolvedRole,
+    status: resolvedStatus,
+    sessionVersion: resolvedSessionVersion,
+  };
+}
+
+/**
  * Verifies the Bearer JWT, enforces active status and checks live database
  * account state / session_version when repository lookup is available.
  */
@@ -15,59 +82,7 @@ export function authMiddleware(config, repository = null) {
     }
 
     try {
-      const claims = jwt.verify(token, config.jwtSecret, {
-        algorithms: ['HS256'],
-        issuer: config.jwtIssuer,
-        audience: config.jwtAudience,
-      });
-
-      if (typeof claims.sub !== 'string' || !claims.sub) {
-        throw new Error('Missing subject');
-      }
-
-      const normalizedClaimRole = normalizeRole(claims.role);
-      if (!normalizedClaimRole) {
-        return next(new ApiError(401, 'INVALID_TOKEN', 'Vai trò trong JWT không hợp lệ'));
-      }
-
-      if (claims.status !== 'ACTIVE') {
-        return next(new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khóa'));
-      }
-
-      const tokenSessionVersion = claims.sv === undefined ? 1 : Number(claims.sv);
-      if (!Number.isInteger(tokenSessionVersion) || tokenSessionVersion < 1) {
-        return next(new ApiError(401, 'INVALID_TOKEN', 'Phiên đăng nhập trong JWT không hợp lệ'));
-      }
-
-      let resolvedRole = normalizedClaimRole;
-      let resolvedStatus = claims.status;
-      let resolvedSessionVersion = tokenSessionVersion;
-
-      if (repository?.findAuthStateById) {
-        const account = await repository.findAuthStateById(claims.sub);
-        if (!account) {
-          return next(new ApiError(401, 'INVALID_TOKEN', 'Phiên đăng nhập không còn hợp lệ'));
-        }
-        if (account.status !== 'ACTIVE') {
-          return next(new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khóa'));
-        }
-        const currentSv = Number(account.session_version ?? 1);
-        if (tokenSessionVersion !== currentSv) {
-          return next(
-            new ApiError(401, 'SESSION_REVOKED', 'Phiên đăng nhập đã hết hiệu lực, vui lòng đăng nhập lại'),
-          );
-        }
-        resolvedRole = normalizeRole(account.role) ?? normalizedClaimRole;
-        resolvedStatus = account.status;
-        resolvedSessionVersion = currentSv;
-      }
-
-      req.user = {
-        id: claims.sub,
-        role: resolvedRole,
-        status: resolvedStatus,
-        sessionVersion: resolvedSessionVersion,
-      };
+      req.user = await verifyJwtTokenAndSession(token, config, repository);
       next();
     } catch (error) {
       if (error instanceof ApiError) return next(error);

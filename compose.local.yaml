@@ -24,15 +24,34 @@ services:
     ports:
       - "127.0.0.1:5434:5432"
 
+  mailpit:
+    image: axllent/mailpit:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8025:8025"
+
   identity-service:
     build: ./services/identity-service
     env_file: .env.docker.local
     environment:
       PORT: 3000
+      PUBLIC_IDENTITY_URL: ${PUBLIC_IDENTITY_URL:-http://localhost:3001}
+      SMTP_HOST: ${SMTP_HOST:-mailpit}
+      SMTP_PORT: ${SMTP_PORT:-1025}
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_FROM: ${SMTP_FROM:-no-reply@cloudstay.local}
+      AVATAR_STORAGE_DRIVER: ${AVATAR_STORAGE_DRIVER:-auto}
+      AVATAR_LOCAL_DIR: /app/storage/avatars
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:5173/auth/google/callback}
+    volumes:
+      - avatar-data:/app/storage/avatars
     command: ["sh", "-c", "npm run migrate && npm run seed && node src/server.js"]
     ports: ["127.0.0.1:3001:3000"]
     depends_on:
       postgres: { condition: service_healthy }
+      mailpit: { condition: service_started }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s
@@ -44,6 +63,8 @@ services:
     env_file: .env.docker.local
     environment:
       PORT: 3000
+      IDENTITY_SERVICE_URL: ${IDENTITY_SERVICE_URL:-http://identity-service:3000}
+      IDENTITY_TIMEOUT_MS: ${IDENTITY_TIMEOUT_MS:-1500}
     command: ["sh", "-c", "npm run migrate && node src/server.js"]
     ports: ["127.0.0.1:3003:3000"]
     depends_on:
@@ -73,3 +94,4 @@ services:
 
 volumes:
   postgres-data:
+  avatar-data:

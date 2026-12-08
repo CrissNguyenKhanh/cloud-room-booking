@@ -15,6 +15,13 @@ const optionalCsvUrls = z
   .pipe(z.array(z.string().url()))
   .optional();
 
+const optionalUrl = z
+  .string()
+  .trim()
+  .transform((value) => (value === "" ? undefined : value))
+  .pipe(z.string().url().optional())
+  .optional();
+
 const schema = z.object({
   NODE_ENV: z
     .enum(["development", "test", "production"])
@@ -32,6 +39,8 @@ const schema = z.object({
   JWT_ISSUER: z.string().min(1),
   JWT_AUDIENCE: z.string().min(1),
   INTERNAL_SERVICE_KEY: z.string().min(24),
+  IDENTITY_SERVICE_URL: optionalUrl,
+  IDENTITY_TIMEOUT_MS: z.coerce.number().int().positive().default(1500),
 });
 
 export function loadConfig(env = process.env) {
@@ -55,6 +64,8 @@ export function loadConfig(env = process.env) {
     jwtIssuer: value.JWT_ISSUER,
     jwtAudience: value.JWT_AUDIENCE,
     internalServiceKey: value.INTERNAL_SERVICE_KEY,
+    identityServiceUrl: value.IDENTITY_SERVICE_URL ?? null,
+    identityTimeoutMs: value.IDENTITY_TIMEOUT_MS,
     serviceName: "notification-service",
   };
 }

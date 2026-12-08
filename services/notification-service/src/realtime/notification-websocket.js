@@ -1,5 +1,5 @@
 import { WebSocket, WebSocketServer } from 'ws';
-import { verifyAccessToken } from '../middleware/auth.js';
+import { createIdentitySessionVerifier, verifyAccessTokenWithSession } from '../middleware/auth.js';
 import { normalizeRole, ROLES } from '../config/rbac.js';
 
 const POLICY_VIOLATION = 1008;
@@ -10,7 +10,12 @@ function rejectUpgrade(socket, statusLine) {
   socket.destroy();
 }
 
-export function createNotificationWebSocket({ server, config, authTimeoutMs = 5000 }) {
+export function createNotificationWebSocket({
+  server,
+  config,
+  authTimeoutMs = 5000,
+  sessionVerifier = createIdentitySessionVerifier(config),
+}) {
   const webSocketServer = new WebSocketServer({
     noServer: true,
     perMessageDeflate: false,
@@ -62,7 +67,7 @@ export function createNotificationWebSocket({ server, config, authTimeoutMs = 50
     authTimer.unref?.();
     authTimers.set(socket, authTimer);
 
-    socket.once('message', (data) => {
+    socket.once('message', async (data) => {
       let message;
       try {
         message = JSON.parse(data.toString());
@@ -75,7 +80,7 @@ export function createNotificationWebSocket({ server, config, authTimeoutMs = 50
         return;
       }
       try {
-        const identity = verifyAccessToken(message.token, config);
+        const identity = await verifyAccessTokenWithSession(message.token, config, sessionVerifier);
         register(socket, identity);
         clearTimeout(authTimers.get(socket));
         authTimers.delete(socket);
@@ -83,7 +88,11 @@ export function createNotificationWebSocket({ server, config, authTimeoutMs = 50
       } catch (error) {
         closeForPolicyViolation(
           socket,
-          error?.code === 'ACCOUNT_LOCKED' ? 'Account locked' : 'Invalid authentication',
+          error?.code === 'ACCOUNT_LOCKED'
+            ? 'Account locked'
+            : error?.code === 'SESSION_REVOKED'
+              ? 'Session revoked'
+              : 'Invalid authentication',
         );
       }
     });

@@ -1,3 +1,4 @@
+import multer from 'multer';
 import { z } from 'zod';
 import { ApiError } from '../utils/errors.js';
 import { ACCOUNT_ROLES, normalizeRole, STAFF_ROLES } from '../config/rbac.js';
@@ -51,6 +52,44 @@ const changePasswordSchema = z.object({
   path: ['new_password'],
   message: 'Mật khẩu mới phải khác mật khẩu hiện tại',
 });
+
+const forgotPasswordSchema = z.object({
+  email: emailField,
+}).strict();
+
+const resetPasswordSchema = z.object({
+  token: z.string().trim().min(20, 'Token đặt lại mật khẩu không hợp lệ').max(256),
+  new_password: z.string().min(8).max(72),
+}).strict();
+
+const googleUrlQuerySchema = z.object({
+  redirect_to: z.string().trim().max(250).optional(),
+  mode: z.enum(['login', 'register']).default('login'),
+  client_nonce: z.string().trim().min(8).max(128).optional(),
+});
+
+const googleCallbackSchema = z.object({
+  code: z.string().trim().min(1, 'Thiếu mã xác thực Google'),
+  state: z.string().trim().min(1, 'Thiếu trạng thái Google OAuth'),
+  client_nonce: z.string().trim().min(8).max(128).optional(),
+}).strict();
+
+const googleCredentialSchema = z.object({
+  credential: z.string().trim().min(10, 'Mã xác thực Google không hợp lệ'),
+  redirect_to: z.string().trim().max(250).optional(),
+}).strict();
+
+function translateAvatarUploadError(error, maxBytes) {
+  if (error instanceof ApiError) return error;
+  if (error?.code === 'LIMIT_FILE_SIZE') {
+    const maxMb = Math.round((maxBytes / 1024 / 1024) * 10) / 10;
+    return new ApiError(413, 'FILE_TOO_LARGE', `Ảnh đại diện tối đa ${maxMb} MB`);
+  }
+  if (error?.code === 'LIMIT_UNEXPECTED_FILE') {
+    return new ApiError(400, 'INVALID_FILE_FIELD', 'Tệp ảnh phải được gửi trong trường "file"');
+  }
+  return new ApiError(400, 'INVALID_UPLOAD', 'Yêu cầu tải ảnh đại diện không hợp lệ');
+}
 
 const statusSchema = z.object({
   status: z.enum(['ACTIVE', 'LOCKED']),
@@ -139,7 +178,20 @@ const updateSettingsSchema = z.object({
   message: 'Cần cung cấp ít nhất một cấu hình để cập nhật',
 });
 
-export function createIdentityController(service, repository) {
+export function createIdentityController(service, repository, config = {}, { avatarStorage = null } = {}) {
+  const maxAvatarBytes = Number(config?.avatarMaxBytes ?? 2 * 1024 * 1024);
+  const avatarUploadParser = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: maxAvatarBytes, files: 1, fields: 2, parts: 3 },
+  }).single('file');
+
+  const parseAvatarUpload = (req, res) =>
+    new Promise((resolve, reject) => {
+      avatarUploadParser(req, res, (error) =>
+        error ? reject(translateAvatarUploadError(error, maxAvatarBytes)) : resolve(),
+      );
+    });
+
   return {
     register: async (req, res) => {
       res.status(201).json({ data: await service.register(registerSchema.parse(req.body)) });
@@ -147,11 +199,95 @@ export function createIdentityController(service, repository) {
     login: async (req, res) => {
       res.json({ data: await service.login(loginSchema.parse(req.body)) });
     },
+    googleStatus: async (_req, res) => {
+      res.json({ data: service.getGoogleOAuthStatus() });
+    },
+    googleUrl: async (req, res) => {
+      const query = googleUrlQuerySchema.parse(req.query);
+      res.json({
+        data: service.getGoogleAuthorizationUrl({
+          redirectTo: query.redirect_to,
+          mode: query.mode,
+          clientNonce: query.client_nonce,
+        }),
+      });
+    },
+    googleCallback: async (req, res) => {
+      const payload = googleCallbackSchema.parse(req.body);
+      res.json({
+        data: await service.loginWithGoogleCallback(
+          {
+            code: payload.code,
+            state: payload.state,
+            clientNonce: payload.client_nonce,
+          },
+          { requestId: req.requestId },
+        ),
+      });
+    },
+    googleTokenLogin: async (req, res) => {
+      const payload = googleCredentialSchema.parse(req.body);
+      res.json({
+        data: await service.loginWithGoogleCredential(
+          {
+            credential: payload.credential,
+            redirectTo: payload.redirect_to,
+          },
+          { requestId: req.requestId },
+        ),
+      });
+    },
+    forgotPassword: async (req, res) => {
+      res.json({
+        data: await service.requestPasswordReset(
+          forgotPasswordSchema.parse(req.body),
+          { ip: req.ip, requestId: req.requestId },
+        ),
+      });
+    },
+    resetPassword: async (req, res) => {
+      res.json({
+        data: await service.resetPassword(
+          resetPasswordSchema.parse(req.body),
+          { requestId: req.requestId },
+        ),
+      });
+    },
     me: async (req, res) => {
       res.json({ data: await service.getMyProfile(req.user.id) });
     },
     updateMe: async (req, res) => {
       res.json({ data: await service.updateMyProfile(req.user.id, updateProfileSchema.parse(req.body)) });
+    },
+    uploadMyAvatar: async (req, res) => {
+      await parseAvatarUpload(req, res);
+      const host = req.get('host');
+      const publicBaseUrl = config.publicIdentityUrl || (host ? `${req.protocol}://${host}` : null);
+      res.json({
+        data: await service.uploadMyAvatar(req.user.id, req.file, {
+          requestId: req.requestId,
+          publicBaseUrl,
+        }),
+      });
+    },
+    serveLocalAvatar: async (req, res) => {
+      if (!avatarStorage?.resolveLocalFile) {
+        throw new ApiError(404, 'AVATAR_NOT_FOUND', 'Không tìm thấy ảnh đại diện');
+      }
+      const resolved = await avatarStorage.resolveLocalFile(req.params.fileKey);
+      if (!resolved) {
+        throw new ApiError(404, 'AVATAR_NOT_FOUND', 'Không tìm thấy ảnh đại diện');
+      }
+      res.setHeader('Content-Type', resolved.mimeType);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.sendFile(resolved.filePath);
+    },
+    removeMyAvatar: async (req, res) => {
+      res.json({
+        data: await service.removeMyAvatar(req.user.id, { requestId: req.requestId }),
+      });
     },
     changeMyPassword: async (req, res) => {
       res.json({

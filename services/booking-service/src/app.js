@@ -37,7 +37,7 @@ export function createApp({ pool, config, repository = new BookingRepository(poo
   const mediaService = new MediaService(repository, mediaStorage, config);
   const mediaController = createMediaController({ mediaService });
   const activeReviewController = reviewController || createReviewController({ reviewService: activeReviewService });
-  app.use(createRoutes({ controller, mediaController, reviewController: activeReviewController, pool, config }));
+  app.use(createRoutes({ controller, mediaController, reviewController: activeReviewController, pool, config, identityClient }));
   app.use(notFound);
   app.use(errorHandler(config));
   return app;

@@ -3,8 +3,8 @@ import jwt from 'jsonwebtoken';
 import { ApiError } from '../utils/errors.js';
 import { hasPermission, normalizeRole } from '../config/rbac.js';
 
-export function authMiddleware(config) {
-  return (req, _res, next) => {
+export function authMiddleware(config, identityClient = null) {
+  return async (req, _res, next) => {
     const [scheme, token] = (req.get('Authorization') || '').split(' ');
     if (scheme !== 'Bearer' || !token) return next(new ApiError(401, 'AUTH_REQUIRED', 'Yêu cầu JWT hợp lệ'));
     try {
@@ -17,15 +17,39 @@ export function authMiddleware(config) {
       const role = normalizeRole(claims.role);
       if (!role) throw new Error('Invalid role');
       if (claims.status !== 'ACTIVE') return next(new ApiError(403, 'ACCOUNT_LOCKED', 'Tài khoản đã bị khóa'));
+
+      const tokenSessionVersion = claims.sv === undefined ? 1 : Number(claims.sv);
+      if (!Number.isInteger(tokenSessionVersion) || tokenSessionVersion < 1) {
+        return next(new ApiError(401, 'INVALID_TOKEN', 'Phiên đăng nhập trong JWT không hợp lệ'));
+      }
+
+      let resolvedRole = role;
+      let resolvedStatus = claims.status;
+      let resolvedSessionVersion = tokenSessionVersion;
+
+      if (identityClient?.assertActive && (config.nodeEnv !== 'test' || config.enforceLiveSession)) {
+        const live = await identityClient.assertActive(
+          claims.sub,
+          req.requestId,
+          claims.sv !== undefined ? tokenSessionVersion : undefined,
+        );
+        if (live?.role) resolvedRole = normalizeRole(live.role) ?? resolvedRole;
+        if (live?.status) resolvedStatus = live.status;
+        if (live?.session_version !== undefined) resolvedSessionVersion = Number(live.session_version);
+      }
+
       req.user = {
         id: claims.sub,
-        role,
-        status: claims.status,
-        sessionVersion: claims.sv === undefined ? 1 : Number(claims.sv),
+        role: resolvedRole,
+        status: resolvedStatus,
+        sessionVersion: resolvedSessionVersion,
       };
       next();
     } catch (error) {
       if (error instanceof ApiError) return next(error);
+      if (error?.transient) {
+        return next(new ApiError(503, 'IDENTITY_CHECK_FAILED', 'Không thể xác minh phiên đăng nhập vào lúc này'));
+      }
       next(new ApiError(401, 'INVALID_TOKEN', 'JWT không hợp lệ hoặc đã hết hạn'));
     }
   };

@@ -3,9 +3,9 @@ import { authMiddleware, internalAuth, requirePermission } from '../middleware/a
 import { PERMISSIONS } from '../config/rbac.js';
 import { asyncHandler } from '../utils/errors.js';
 
-export function createRoutes({ controller, pool, config }) {
+export function createRoutes({ controller, pool, config, sessionVerifier = undefined }) {
   const router = Router();
-  const auth = authMiddleware(config);
+  const auth = authMiddleware(config, sessionVerifier);
 
   router.get('/health', (_req, res) => res.json({ status: 'ok', service: config.serviceName }));
   router.get('/ready', asyncHandler(async (_req, res) => {

@@ -2,9 +2,9 @@ import { Router } from "express";
 import { asyncHandler } from "../utils/errors.js";
 import { authMiddleware, requireRole } from "../middleware/auth.js";
 
-export function createRoutes({ controller, mediaController, reviewController, pool, config }) {
+export function createRoutes({ controller, mediaController, reviewController, pool, config, identityClient = null }) {
   const router = Router();
-  const auth = authMiddleware(config);
+  const auth = authMiddleware(config, identityClient);
   const admin = [auth, requireRole("ADMIN")];
   router.get("/health", (_req, res) =>
     res.json({ status: "ok", service: config.serviceName }),

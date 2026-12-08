@@ -130,3 +130,30 @@ test('identityClient.assertActive detects revoked session_version from identity-
     globalThis.fetch = originalFetch;
   }
 });
+
+test('booking-service live session hardening enforces session_version revocation when enforceLiveSession is enabled', async () => {
+  const { ApiError } = await import('../src/utils/errors.js');
+  const liveCfg = { ...config, enforceLiveSession: true };
+  const middleware = authMiddleware(liveCfg, {
+    async assertActive(_userId, _reqId, expectedSv) {
+      if (Number(expectedSv) !== 2) {
+        throw new ApiError(401, 'SESSION_REVOKED', 'Phiên đăng nhập đã hết hiệu lực');
+      }
+      return { status: 'ACTIVE', session_version: 2 };
+    },
+  });
+
+  const run = (bearer) =>
+    new Promise((resolve) => {
+      const req = { get: (name) => (name === 'Authorization' ? `Bearer ${bearer}` : undefined), requestId: 'req-sv-1' };
+      middleware(req, {}, (err) => resolve({ err, req }));
+    });
+
+  const stale = await run(sign('CUSTOMER', { sv: 1 }));
+  assert.equal(stale.err.status, 401);
+  assert.equal(stale.err.code, 'SESSION_REVOKED');
+
+  const fresh = await run(sign('CUSTOMER', { sv: 2 }));
+  assert.equal(fresh.err, undefined);
+  assert.equal(fresh.req.user.sessionVersion, 2);
+});
