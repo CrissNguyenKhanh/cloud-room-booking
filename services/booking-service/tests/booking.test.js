@@ -60,6 +60,7 @@ class FakeRepository {
   }
   async findIdempotent(_db, userId, key) { return this.bookings.find((b) => b.user_id === userId && b.idempotency_key === key) || null; }
   async findActiveRoom(_db, id) { return this.rooms.find((r) => r.id === id && r.active) || null; }
+  async hasMaintenanceConflict() { return false; }
   async insertBooking(_db, data) {
     if (this.bookings.some((b) => b.room_id === data.roomId && b.status === 'CONFIRMED'
       && b.check_in_date < data.checkOutDate && data.checkInDate < b.check_out_date)) {
@@ -71,7 +72,7 @@ class FakeRepository {
       user_id: data.userId, idempotency_key: data.idempotencyKey, request_hash: data.requestHash,
       status: 'CONFIRMED', check_in_date: data.checkInDate, check_out_date: data.checkOutDate,
       guests: data.guests, nights: data.nights, price_per_night: data.pricePerNight,
-      total_price: data.totalPrice, cancel_reason: null };
+      total_price: data.totalPrice, cancel_reason: null, payment_status: 'UNPAID', stay_status: 'NOT_CHECKED_IN' };
     this.bookings.push(booking); return booking;
   }
   async insertOutbox(_db, event) {
@@ -81,13 +82,20 @@ class FakeRepository {
   }
   async listRooms({ includeInactive = false } = {}) { return this.rooms.filter((r) => includeInactive || r.active); }
   async getRoom(id, includeInactive = false) { return this.rooms.find((r) => r.id === id && (includeInactive || r.active)) || null; }
-  async getBookingView(_db, id) { return this.bookings.find((b) => b.id === id) || null; }
-  async listMine(userId) {
-    const bookings = this.bookings.filter((b) => b.user_id === userId);
-    return { bookings, total: bookings.length };
+  async getBookingView(_db, id) {
+    const found = this.bookings.find((b) => b.id === id);
+    if (!found) return null;
+    const { request_hash: _hash, ...booking } = found;
+    return booking;
+  }
+  async listMine(userId, { status, when, today, page = 1, limit = 10 } = {}) {
+    const bookings = this.bookings.filter((b) => b.user_id === userId && (!status || b.status === status)
+      && (!when || (when === 'upcoming' ? b.check_out_date >= today : b.check_out_date < today)));
+    const start = (page - 1) * limit;
+    return { bookings: bookings.slice(start, start + limit), total: bookings.length };
   }
   async findBooking(_db, id) { return this.bookings.find((b) => b.id === id) || null; }
-  async markCancelled(_db, id, reason) { const booking = this.bookings.find((b) => b.id === id); booking.status = 'CANCELLED'; booking.cancel_reason = reason; return booking; }
+  async markCancelled(_db, id, reason) { const booking = this.bookings.find((b) => b.id === id); booking.status = 'CANCELLED'; booking.cancel_reason = reason; return this.getBookingView(_db, id); }
   async hasSuccessfulPayment() { return false; }
   async getOutbox(id) { return this.outbox.find((event) => event.event_id === id) || null; }
   async listDueOutbox() { return this.outbox.filter((event) => event.status === 'PENDING'); }

@@ -93,6 +93,9 @@ export class BookingService {
           throw new ApiError(400, 'GUESTS_EXCEED_CAPACITY', 'Số khách vượt quá sức chứa của phòng');
         }
 
+        if (await this.repository.hasMaintenanceConflict(db, room.id, payload.check_in_date, payload.check_out_date)) {
+          throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Room is blocked for maintenance during these dates');
+        }
         const nights = nightsBetween(payload.check_in_date, payload.check_out_date);
         const bookingCode = `BK-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`;
         const booking = await this.repository.insertBooking(db, {
@@ -142,6 +145,70 @@ export class BookingService {
     }
   }
 
+  async createWalkIn(user, payload, idempotencyKey) {
+    const requestHash = bookingRequestHash(payload);
+    try {
+      return await this.repository.transaction(async (db) => {
+        if (idempotencyKey) {
+          const existing = await this.repository.findIdempotent(db, user.id, idempotencyKey, true);
+          if (existing) {
+            if (existing.request_hash !== requestHash) throw new ApiError(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key đã được dùng với nội dung khác');
+            const booking = payload.check_in_now ? await this.repository.getBookingView(db, existing.id) : withoutHash(existing);
+            return { booking, stay: payload.check_in_now ? await this.repository.findStayForBooking(db, existing.id) : null, replayed: true, eventId: null };
+          }
+        }
+        const room = await this.repository.findActiveRoom(db, payload.room_id);
+        if (!room) throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng đang hoạt động');
+        if (payload.guests > room.capacity) throw new ApiError(400, 'GUESTS_EXCEED_CAPACITY', 'Số khách vượt quá sức chứa của phòng');
+        if (await this.repository.hasMaintenanceConflict(db, room.id, payload.check_in_date, payload.check_out_date)) {
+          throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Room is blocked for maintenance during these dates');
+        }
+        const nights = nightsBetween(payload.check_in_date, payload.check_out_date);
+        const booking = await this.repository.insertBooking(db, {
+          roomId: payload.room_id, userId: user.id, checkInDate: payload.check_in_date, checkOutDate: payload.check_out_date,
+          guests: payload.guests, nights, pricePerNight: room.price_per_night, totalPrice: room.price_per_night * nights,
+          bookingCode: `BK-${randomUUID().replaceAll('-', '').slice(0, 16).toUpperCase()}`,
+          idempotencyKey: idempotencyKey ?? null, requestHash,
+        });
+        const event = await this.repository.insertOutbox(db, { eventType: 'BOOKING_CREATED', aggregateId: booking.id,
+          userId: user.id, payload: { booking_id: booking.id, booking_code: booking.booking_code, room_id: booking.room_id,
+            room_name: booking.room_name, check_in_date: booking.check_in_date, check_out_date: booking.check_out_date,
+            guests: booking.guests, nights: booking.nights, total_price: booking.total_price } });
+        await this.repository.writeOperationLog(db, { actorId: user.id, actorRole: user.role,
+          action: 'WALK_IN_BOOKING_CREATED', entityType: 'BOOKING', entityId: booking.id, roomId: room.id,
+          summary: 'Walk-in booking created', metadata: { checkInNow: payload.check_in_now === true } });
+        let stay = null;
+        if (payload.check_in_now) {
+          const readiness = await this.repository.getRoomReadiness(db, room.id);
+          if (readiness?.maintenance_status === 'IN_PROGRESS' || !['CLEAN', 'INSPECTED'].includes(readiness?.housekeeping_status)) {
+            throw new ApiError(409, 'ROOM_NOT_READY', 'Phòng chưa sẵn sàng để check-in');
+          }
+          if (await this.repository.hasActiveStay?.(db, room.id)) {
+            throw new ApiError(409, 'ROOM_NOT_READY', 'Phòng đang có khách lưu trú');
+          }
+          stay = await this.repository.createWalkInStay(db, booking.id, room.id, user.id, payload.notes);
+        }
+        const currentBooking = stay ? await this.repository.getBookingView(db, booking.id) : booking;
+        return { booking: currentBooking, stay, replayed: false, eventId: event.event_id };
+      });
+    } catch (error) {
+      if (error.code === '23P01') throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Phòng đã được đặt trong khoảng thời gian này');
+      if (error.code === '23505') {
+        if (error.constraint === 'stays_one_active_room_uidx') {
+          throw new ApiError(409, 'ROOM_NOT_READY', 'Phòng đang có khách lưu trú');
+        }
+        if (idempotencyKey) {
+          const existing = await this.repository.findIdempotent(this.repository.pool, user.id, idempotencyKey, false);
+          if (existing?.request_hash === requestHash) return { booking: payload.check_in_now ? await this.repository.getBookingView(this.repository.pool, existing.id) : withoutHash(existing),
+            stay: payload.check_in_now ? await this.repository.findStayForBooking(this.repository.pool, existing.id) : null,
+            replayed: true, eventId: null };
+          if (existing) throw new ApiError(409, 'IDEMPOTENCY_KEY_REUSED', 'Idempotency-Key đã được dùng với nội dung khác');
+        }
+      }
+      throw error;
+    }
+  }
+
   async listMine(userId, query) {
     const { bookings, total } = await this.repository.listMine(userId, { ...query, today: todayInVietnam(this.clock()) });
     return { data: bookings, meta: { page: query.page, limit: query.limit, total } };
@@ -150,8 +217,9 @@ export class BookingService {
   async getMine(id, actor) {
     const booking = await this.repository.getBookingView(this.repository.pool, id);
     if (!booking || booking.user_id !== actor.id) throw new ApiError(404, 'BOOKING_NOT_FOUND', 'Không tìm thấy lịch đặt');
-    return { ...booking, can_cancel: booking.status === 'CONFIRMED' && booking.payment_status !== 'SUCCEEDED'
-      && canCancel(booking.check_in_date, this.clock()) };
+    const stayActiveOrDone = ['CHECKED_IN', 'CHECKED_OUT'].includes(booking.stay_status);
+    return { ...booking, can_cancel: booking.status === 'CONFIRMED' && !stayActiveOrDone
+      && booking.payment_status !== 'SUCCEEDED' && canCancel(booking.check_in_date, this.clock()) };
   }
 
   // Khách chỉ được hủy trước giờ nhận phòng (14:00) ít nhất 24 giờ; admin hủy bất cứ lúc nào.
@@ -165,13 +233,17 @@ export class BookingService {
       if (await this.repository.hasSuccessfulPayment(db, id)) {
         throw new ApiError(409, 'PAID_BOOKING_CANNOT_CANCEL', 'Đặt phòng đã thanh toán, cần hoàn tiền trước khi hủy');
       }
+      const existingStay = await this.repository.findStayForBooking?.(db, id);
+      if (!admin && existingStay && ['CHECKED_IN', 'CHECKED_OUT'].includes(existingStay.status)) {
+        throw new ApiError(409, 'STAY_ALREADY_ACTIVE', 'Không thể hủy đặt phòng đã nhận hoặc đã trả phòng');
+      }
       if (!admin && !canCancel(booking.check_in_date, this.clock())) {
         throw new ApiError(409, 'CANCELLATION_WINDOW_PASSED', 'Chỉ được hủy trước giờ nhận phòng ít nhất 24 giờ');
       }
       const cancelled = await this.repository.markCancelled(db, id, reason);
       const event = await this.repository.insertOutbox(db, { eventType: 'BOOKING_CANCELLED', aggregateId: id,
         userId: booking.user_id, payload: { booking_id: id, booking_code: booking.booking_code, room_id: booking.room_id,
-          check_in_date: booking.check_in_date, check_out_date: booking.check_out_date, reason, cancelled_by: admin ? 'ADMIN' : 'USER' } });
+          check_in_date: booking.check_in_date, check_out_date: booking.check_out_date, reason, cancelled_by: admin ? 'ADMIN' : 'CUSTOMER' } });
       return { booking: cancelled, eventId: event.event_id, replayed: false };
     });
   }

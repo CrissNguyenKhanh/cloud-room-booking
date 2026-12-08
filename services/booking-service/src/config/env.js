@@ -1,16 +1,17 @@
-import "dotenv/config";
-import { z } from "zod";
+import 'dotenv/config';
+import { z } from 'zod';
 
+// Biến môi trường có thể để trống (docker compose truyền chuỗi rỗng khi .env chưa điền).
 const optionalText = z
   .string()
   .trim()
-  .transform((value) => (value === "" ? undefined : value))
+  .transform((value) => (value === '' ? undefined : value))
   .optional();
 
 const schema = z.object({
   NODE_ENV: z
-    .enum(["development", "test", "production"])
-    .default("development"),
+    .enum(['development', 'test', 'production'])
+    .default('development'),
   PORT: z.coerce.number().int().positive().max(65535).default(3000),
   FRONTEND_ORIGIN: z.string().url(),
   BOOKING_DATABASE_URL: z.string().min(1),
@@ -55,8 +56,8 @@ export function loadConfig(env = process.env) {
   const result = schema.safeParse(env);
   if (!result.success) {
     const details = result.error.issues
-      .map((issue) => `${issue.path.join(".")}: ${issue.message}`)
-      .join("; ");
+      .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+      .join('; ');
     throw new Error(`Invalid booking-service environment: ${details}`);
   }
   const data = result.data;
@@ -76,6 +77,7 @@ export function loadConfig(env = process.env) {
     notificationTimeoutMs: data.NOTIFICATION_TIMEOUT_MS,
     outboxMaxAttempts: data.OUTBOX_MAX_ATTEMPTS,
     outboxBatchSize: data.OUTBOX_BATCH_SIZE,
+    // null khi thiếu khóa Cloudinary: API upload trả 503, các API khác vẫn chạy.
     cloudinary:
       data.CLOUDINARY_CLOUD_NAME &&
       data.CLOUDINARY_API_KEY &&
@@ -84,12 +86,12 @@ export function loadConfig(env = process.env) {
             cloudName: data.CLOUDINARY_CLOUD_NAME,
             apiKey: data.CLOUDINARY_API_KEY,
             apiSecret: data.CLOUDINARY_API_SECRET,
-            folder: data.CLOUDINARY_FOLDER ?? "cloud-room-booking",
+            folder: data.CLOUDINARY_FOLDER ?? 'cloud-room-booking',
           }
         : null,
     mediaMaxImageBytes: data.MEDIA_MAX_IMAGE_BYTES,
     mediaMaxVideoBytes: data.MEDIA_MAX_VIDEO_BYTES,
     mediaMaxPerRoom: data.MEDIA_MAX_PER_ROOM,
-    serviceName: "booking-service",
+    serviceName: 'booking-service',
   };
 }

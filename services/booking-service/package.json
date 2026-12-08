@@ -12,7 +12,7 @@
     "migrate": "node scripts/migrate.js",
     "seed": "node scripts/seed.js",
     "test": "node --test --test-reporter=spec",
-    "check": "node --check src/server.js && node --check src/app.js && node --check src/config/rbac.js && node --check src/middleware/auth.js && node --check src/middleware/error-handler.js && node --check src/services/service-clients.js"
+    "check": "node --check src/server.js && node --check src/app.js && node --check src/config/rbac.js && node --check src/middleware/auth.js && node --check src/middleware/error-handler.js && node --check src/services/service-clients.js && node --check src/controllers/operations-controller.js && node --check src/services/operations-service.js && node --check src/repositories/operations-repository.js"
   },
   "dependencies": {
     "cloudinary": "^2.11.0",
