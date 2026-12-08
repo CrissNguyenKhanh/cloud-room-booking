@@ -48,7 +48,7 @@ export function createApp({
   const bookingService = new BookingService(repository, identityClient);
   const paymentService = new PaymentService(repository, paymentProvider);
   const activeReviewService = reviewService || new ReviewService(reviewRepository, repository);
-  const activeOperationsService = operationsService || new OperationsService(operationsRepository, bookingService);
+  const activeOperationsService = operationsService || new OperationsService(operationsRepository, bookingService, identityClient);
 
   const controller = createBookingController({
     bookingService,

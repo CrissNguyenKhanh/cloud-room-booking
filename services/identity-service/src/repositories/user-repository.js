@@ -106,6 +106,23 @@ export class UserRepository {
     return rows[0] || null;
   }
 
+  async listActiveStaffByRoles(roles = ['HOUSEKEEPING']) {
+    const allowed = [...new Set(roles.map((r) => normalizeRole(r)).filter(Boolean))];
+    if (allowed.length === 0) return [];
+    const { rows } = await this.pool.query(
+      `SELECT id, full_name, role
+       FROM identity.users
+       WHERE status = 'ACTIVE' AND UPPER(role) = ANY($1::text[])
+       ORDER BY lower(full_name) ASC, id ASC`,
+      [allowed],
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      full_name: row.full_name,
+      role: normalizeRole(row.role) ?? row.role,
+    }));
+  }
+
   async findCredentialsById(id) {
     const { rows } = await this.pool.query(
       `SELECT id, email, password_hash, role, status, session_version, avatar_url, avatar_public_id

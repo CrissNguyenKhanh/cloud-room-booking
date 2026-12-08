@@ -111,5 +111,6 @@ export function createRoutes({
   }
 
   router.get('/internal/v1/users/:id/status', internalAuth(config), asyncHandler(controller.internalStatus));
+  router.get('/internal/v1/staff/housekeeping', internalAuth(config), asyncHandler(controller.internalHousekeepingStaff));
   return router;
 }

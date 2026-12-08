@@ -107,6 +107,9 @@ export function createOperationsController({ service, dispatcher = null }) {
       res.json({ data: await service.listHousekeepingTasks({ ...query, mine,
         userId: mine ? req.user.id : undefined }) });
     },
+    housekeepingStaff: async (req, res) => {
+      res.json({ data: await service.listHousekeepingStaff(req.requestId) });
+    },
     createHousekeepingTask: async (req, res) => {
       const payload = taskBody.parse(req.body);
       const data = await service.createHousekeepingTask({ ...payload,

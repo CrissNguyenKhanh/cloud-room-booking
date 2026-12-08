@@ -4,7 +4,22 @@ import { MAX_NIGHTS, addDays, nightsBetween, todayInVietnam } from '../utils/sta
 const transitions = { PENDING: ['IN_PROGRESS', 'CANCELLED'], IN_PROGRESS: ['COMPLETED', 'CANCELLED'] };
 
 export class OperationsService {
-  constructor(repository, bookingService) { this.repository = repository; this.bookingService = bookingService; }
+  constructor(repository, bookingService, identityClient = null) {
+    this.repository = repository;
+    this.bookingService = bookingService;
+    this.identityClient = identityClient;
+  }
+  async listHousekeepingStaff(requestId) {
+    if (!this.identityClient?.listHousekeepingStaff) return [];
+    const staff = await this.identityClient.listHousekeepingStaff(requestId);
+    return staff
+      .filter((member) => member?.id && String(member.role ?? '').toUpperCase() === 'HOUSEKEEPING')
+      .map((member) => ({
+        id: member.id,
+        full_name: member.full_name ?? '',
+        role: 'HOUSEKEEPING',
+      }));
+  }
   listMaintenanceRequests(filters) { return this.repository.listMaintenanceRequests(filters); }
   async createMaintenanceRequest(payload, user) {
     const today = todayInVietnam();

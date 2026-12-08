@@ -58,6 +58,7 @@ export function createRoutes({
 
   // ----- Operations (Lễ tân, Buồng phòng, Quản lý, Admin) -----
   router.get('/api/v1/operations/reception/overview', ...receptionRoles, asyncHandler(operationsController.receptionOverview));
+  router.get('/api/v1/operations/housekeeping/staff', ...housekeepingManagers, asyncHandler(operationsController.housekeepingStaff));
   router.get('/api/v1/operations/housekeeping/tasks', ...housekeepingRoles, asyncHandler(operationsController.housekeepingTasks));
   router.post('/api/v1/operations/housekeeping/tasks', ...housekeepingManagers, asyncHandler(operationsController.createHousekeepingTask));
   router.patch('/api/v1/operations/housekeeping/tasks/:taskId/assign', ...housekeepingManagers, asyncHandler(operationsController.assignHousekeepingTask));

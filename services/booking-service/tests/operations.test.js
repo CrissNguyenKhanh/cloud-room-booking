@@ -448,3 +448,37 @@ test('operations routes enforce live session_version revocation when enforceLive
   assert.equal(ok.status, 200);
 });
 
+test('housekeeping staff endpoint enforces MANAGER/ADMIN RBAC and returns only sanitized active HOUSEKEEPING fields', async () => {
+  const staffApp = createApp({
+    pool: stayPool(),
+    config,
+    identityClient: {
+      assertActive: async () => ({ status: 'ACTIVE' }),
+      listHousekeepingStaff: async () => [
+        { id: '11111111-1111-4111-8111-111111111111', full_name: 'Lan Housekeeping', role: 'HOUSEKEEPING', email: 'leak@example.com' },
+        { id: '22222222-2222-4222-8222-222222222222', full_name: 'Admin Should Be Filtered', role: 'ADMIN' },
+      ],
+    },
+    dispatcher,
+  });
+
+  assert.equal((await request(staffApp).get('/api/v1/operations/housekeeping/staff')).status, 401);
+  for (const role of ['CUSTOMER', 'SUPPORT', 'RECEPTIONIST', 'HOUSEKEEPING']) {
+    const denied = await request(staffApp)
+      .get('/api/v1/operations/housekeeping/staff')
+      .set('Authorization', `Bearer ${token(role)}`);
+    assert.equal(denied.status, 403);
+    assert.equal(denied.body.error.code, 'FORBIDDEN');
+  }
+  for (const role of ['MANAGER', 'ADMIN']) {
+    const allowed = await request(staffApp)
+      .get('/api/v1/operations/housekeeping/staff')
+      .set('Authorization', `Bearer ${token(role)}`);
+    assert.equal(allowed.status, 200);
+    assert.deepEqual(allowed.body.data, [
+      { id: '11111111-1111-4111-8111-111111111111', full_name: 'Lan Housekeeping', role: 'HOUSEKEEPING' },
+    ]);
+    assert.equal('email' in allowed.body.data[0], false);
+  }
+});
+
