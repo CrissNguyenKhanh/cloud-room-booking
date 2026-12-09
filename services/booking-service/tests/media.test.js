@@ -254,17 +254,46 @@ test('public reads active-room media without exposing public_id; admin reads ina
   assert.ok(admin.body.data[0].public_id);
 });
 
-test('all media mutation routes reject a non-admin token', async () => {
+test('all media mutation routes reject a customer token', async () => {
   const { app } = fixture({ mediaStorage: storageFixture() });
   const mediaId = randomUUID();
-  const auth = { Authorization: `Bearer ${token('USER')}` };
-  const responses = await Promise.all([
-    request(app).post(`/api/v1/admin/rooms/${activeRoomId}/media`).set(auth),
-    request(app).put(`/api/v1/admin/rooms/${activeRoomId}/media/${mediaId}/file`).set(auth),
-    request(app).patch(`/api/v1/admin/rooms/${activeRoomId}/media/${mediaId}`).set(auth).send({ alt_text: 'x' }),
-    request(app).delete(`/api/v1/admin/rooms/${activeRoomId}/media/${mediaId}`).set(auth),
-  ]);
-  assert.deepEqual(responses.map((response) => response.status), [403, 403, 403, 403]);
+  const paths = [
+    () => request(app).get(`/api/v1/admin/rooms/${activeRoomId}/media`),
+    () => request(app).post(`/api/v1/admin/rooms/${activeRoomId}/media`),
+    () => request(app).put(`/api/v1/admin/rooms/${activeRoomId}/media/${mediaId}/file`),
+    () => request(app).patch(`/api/v1/admin/rooms/${activeRoomId}/media/${mediaId}`).send({ alt_text: 'x' }),
+    () => request(app).delete(`/api/v1/admin/rooms/${activeRoomId}/media/${mediaId}`),
+  ];
+  const anonymous = await Promise.all(paths.map((build) => build()));
+  assert.deepEqual(anonymous.map((response) => response.status), [401, 401, 401, 401, 401]);
+  for (const role of ['CUSTOMER', 'RECEPTIONIST', 'HOUSEKEEPING', 'SUPPORT']) {
+    const auth = { Authorization: `Bearer ${token(role)}` };
+    const responses = await Promise.all(paths.map((build) => build().set(auth)));
+    assert.deepEqual(responses.map((response) => response.status), [403, 403, 403, 403, 403], `${role} cannot manage room media`);
+  }
+});
+
+test('MANAGER can manage media and inactive room media while other admin surfaces remain admin-only', async () => {
+  const repository = new MediaRepositoryFake();
+  repository.seed(inactiveRoomId, 'image', true);
+  const { app } = fixture({ repository, mediaStorage: storageFixture() });
+  const manager = { Authorization: `Bearer ${token('MANAGER')}` };
+  const listing = await request(app).get(`/api/v1/admin/rooms/${inactiveRoomId}/media`).set(manager);
+  const upload = await request(app).post(`/api/v1/admin/rooms/${activeRoomId}/media`).set(manager)
+    .attach('file', png, { filename: 'room.png', contentType: 'image/png' });
+  const mediaId = upload.body.data?.id;
+  const update = await request(app).patch(`/api/v1/admin/rooms/${activeRoomId}/media/${mediaId}`)
+    .set(manager).send({ alt_text: 'Updated by manager', sort_order: 2, is_cover: true });
+  const remove = await request(app).delete(`/api/v1/admin/rooms/${activeRoomId}/media/${mediaId}`).set(manager);
+  const bookings = await request(app).get('/api/v1/admin/bookings').set(manager);
+
+  assert.equal(listing.status, 200);
+  assert.equal(listing.body.data.length, 1);
+  assert.equal(upload.status, 201);
+  assert.equal(update.status, 200);
+  assert.equal(update.body.data.alt_text, 'Updated by manager');
+  assert.equal(remove.status, 200);
+  assert.equal(bookings.status, 403);
 });
 
 test('upload rejects invalid content and enforces image byte limits before storage', async () => {

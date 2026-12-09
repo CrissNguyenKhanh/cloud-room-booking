@@ -291,6 +291,9 @@ export function createBookingController({ bookingService, paymentService, review
         data: await repository.listRooms({ includeInactive: true }),
       }),
 
+    listFutureRoomBookings: async (req, res) =>
+      res.json({ data: await bookingService.listFutureRoomBookings(uuid.parse(req.params.id)) }),
+
     createRoom: async (req, res) =>
       res.status(201).json({
         data: await bookingService.createRoom(

@@ -268,6 +268,11 @@ export class BookingService {
     if (!room) throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng');
     return room;
   }
+  async listFutureRoomBookings(id) {
+    const room = await this.repository.getRoom(id, true);
+    if (!room) throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng');
+    return this.repository.listFutureRoomBookings(id, todayInVietnam(this.clock()));
+  }
   mapRoomError(error) {
     if (error.code === '23505') return new ApiError(409, 'ROOM_ALREADY_EXISTS', 'Số phòng hoặc tên phòng đã tồn tại');
     return error;

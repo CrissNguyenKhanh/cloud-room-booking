@@ -43,6 +43,13 @@ export class BookingRepository {
     return rows[0] || null;
   }
 
+  async listFutureRoomBookings(roomId, fromDate) {
+    const { rows } = await this.pool.query(`SELECT id, booking_code, check_in_date, check_out_date
+      FROM booking.bookings WHERE room_id = $1 AND status = 'CONFIRMED' AND check_out_date >= $2
+      ORDER BY check_in_date, booking_code`, [roomId, fromDate]);
+    return rows;
+  }
+
   // Tìm phòng đang hoạt động. Nếu có check_in/check_out thì loại phòng đã có đơn CONFIRMED chồng khoảng ngày [in, out).
   async searchRooms(filters) {
     const { rows } = await this.pool.query(`SELECT r.*, count(*) OVER()::int AS total_count
