@@ -30,6 +30,7 @@ export function createRoutes({
   const router = Router();
   const auth = authMiddleware(config, identityClient);
   const admin = [auth, requireRole('ADMIN')];
+  const roomManagers = [auth, requirePermission(PERMISSIONS.ROOMS_MANAGE), requireRoles('MANAGER', 'ADMIN')];
   const receptionRoles = [auth, requireRoles('RECEPTIONIST', 'MANAGER', 'ADMIN')];
   const housekeepingRoles = [auth, requireRoles('HOUSEKEEPING', 'MANAGER', 'ADMIN')];
   const housekeepingManagers = [auth, requireRoles('MANAGER', 'ADMIN')];
@@ -62,12 +63,14 @@ export function createRoutes({
 
   // ----- Public: phòng, dịch vụ, ưu đãi công khai, media và đánh giá -----
   router.get('/api/v1/rooms', asyncHandler(controller.listRooms));
+  router.get('/api/v1/amenities', asyncHandler(controller.listAmenities));
   router.get('/api/v1/rooms/search', asyncHandler(controller.searchRooms));
   router.get('/api/v1/rooms/:id/media', asyncHandler(mediaController.listPublicMedia));
   router.get('/api/v1/rooms/:id/reviews', asyncHandler(reviewController.roomReviews));
   router.get('/api/v1/rooms/:id', asyncHandler(controller.getRoom));
   router.get('/api/v1/rooms/:id/unavailable-dates', asyncHandler(controller.unavailableDates));
   router.get('/api/v1/rooms/:id/alternatives', asyncHandler(controller.alternatives));
+  router.get('/api/v1/rooms/:id/similar', asyncHandler(controller.similar));
   router.get('/api/v1/services', asyncHandler(serviceCatalogController.list));
 
   // ----- Booking, Payment, Review, Stay Requests, Membership, Commerce (khách đã đăng nhập) -----
@@ -81,6 +84,7 @@ export function createRoutes({
   router.post('/api/v1/bookings/:id/review', auth, asyncHandler(reviewController.createReview));
   router.get('/api/v1/bookings/:id/review', auth, asyncHandler(reviewController.getBookingReview));
   router.post('/api/v1/bookings/:id/cancel', ...ownBookingsPerm, asyncHandler(controller.cancelMine));
+  router.post('/api/v1/bookings/:id/reschedule', ...ownBookingsPerm, asyncHandler(controller.rescheduleMine));
 
   router.get('/api/v1/reviews/me', auth, asyncHandler(reviewController.myReviews));
   router.patch('/api/v1/reviews/:id', auth, asyncHandler(reviewController.updateReview));
@@ -162,14 +166,15 @@ export function createRoutes({
   router.get('/api/v1/operations/logs', ...housekeepingManagers, asyncHandler(operationsController.operationLogs));
 
   // ----- Admin: quản lý phòng, media, booking, đánh giá và outbox -----
-  router.post('/api/v1/admin/rooms', ...admin, asyncHandler(controller.createRoom));
-  router.get('/api/v1/admin/rooms', ...admin, asyncHandler(controller.listAdminRooms));
-  router.patch('/api/v1/admin/rooms/:id', ...admin, asyncHandler(controller.updateRoom));
-  router.post('/api/v1/admin/rooms/:id/media', ...admin, asyncHandler(mediaController.uploadMedia));
-  router.get('/api/v1/admin/rooms/:id/media', ...admin, asyncHandler(mediaController.listMedia));
-  router.put('/api/v1/admin/rooms/:id/media/:mediaId/file', ...admin, asyncHandler(mediaController.replaceMediaFile));
-  router.patch('/api/v1/admin/rooms/:id/media/:mediaId', ...admin, asyncHandler(mediaController.updateMedia));
-  router.delete('/api/v1/admin/rooms/:id/media/:mediaId', ...admin, asyncHandler(mediaController.deleteMedia));
+  router.post('/api/v1/admin/rooms', ...roomManagers, asyncHandler(controller.createRoom));
+  router.get('/api/v1/admin/rooms', ...roomManagers, asyncHandler(controller.listAdminRooms));
+  router.get('/api/v1/admin/rooms/:id/future-bookings', ...roomManagers, asyncHandler(controller.listFutureRoomBookings));
+  router.patch('/api/v1/admin/rooms/:id', ...roomManagers, asyncHandler(controller.updateRoom));
+  router.post('/api/v1/admin/rooms/:id/media', ...roomManagers, asyncHandler(mediaController.uploadMedia));
+  router.get('/api/v1/admin/rooms/:id/media', ...roomManagers, asyncHandler(mediaController.listMedia));
+  router.put('/api/v1/admin/rooms/:id/media/:mediaId/file', ...roomManagers, asyncHandler(mediaController.replaceMediaFile));
+  router.patch('/api/v1/admin/rooms/:id/media/:mediaId', ...roomManagers, asyncHandler(mediaController.updateMedia));
+  router.delete('/api/v1/admin/rooms/:id/media/:mediaId', ...roomManagers, asyncHandler(mediaController.deleteMedia));
   router.get('/api/v1/admin/bookings', ...admin, asyncHandler(controller.listBookings));
   router.post('/api/v1/admin/bookings/:id/cancel', ...admin, asyncHandler(controller.cancelAdmin));
   router.get('/api/v1/admin/reviews', ...admin, asyncHandler(reviewController.listReviewsAdmin));
