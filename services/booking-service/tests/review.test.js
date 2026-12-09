@@ -172,6 +172,28 @@ test('invalid ratings and unknown fields are rejected', async () => {
   }
 });
 
+test('review title, comment, and display name limits are enforced on create and update', async () => {
+  const { app, repository } = build();
+  const booking = repository.addBooking();
+  const oversized = [
+    { rating: 5, title: 't'.repeat(101) },
+    { rating: 5, comment: 'c'.repeat(2001) },
+    { rating: 5, display_name: 'n'.repeat(61) },
+  ];
+  for (const body of oversized) {
+    await request(app).post(`/api/v1/bookings/${booking.id}/review`).set(auth(userA)).send(body).expect(400);
+  }
+
+  const created = await request(app).post(`/api/v1/bookings/${booking.id}/review`).set(auth(userA)).send({ rating: 5 }).expect(201);
+  for (const patch of [
+    { title: 't'.repeat(101) },
+    { comment: 'c'.repeat(2001) },
+    { display_name: 'n'.repeat(61) },
+  ]) {
+    await request(app).patch(`/api/v1/reviews/${created.body.data.id}`).set(auth(userA)).send(patch).expect(400);
+  }
+});
+
 test('only the author can edit or delete a review', async () => {
   const { app, repository } = build();
   const booking = repository.addBooking();
@@ -241,6 +263,9 @@ test('admin can hide a review and regular users cannot', async () => {
   const response = await request(app).get(`/api/v1/rooms/${roomId}/reviews`).expect(200);
   assert.equal(response.body.summary.review_count, 0);
   assert.equal(response.body.data.length, 0);
+  const ownerReviews = await request(app).get('/api/v1/reviews/me').set(auth(userA)).expect(200);
+  assert.equal(ownerReviews.body.data.length, 1);
+  assert.equal(ownerReviews.body.data[0].status, 'HIDDEN');
 });
 
 test('admin review list requires ADMIN and includes moderation ownership data', async () => {

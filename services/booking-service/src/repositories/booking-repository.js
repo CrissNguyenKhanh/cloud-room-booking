@@ -39,10 +39,38 @@ export class BookingRepository {
     return rows;
   }
 
+  async listAmenities() {
+    const { rows } = await this.pool.query(`WITH values_by_room AS (
+        SELECT DISTINCT r.id AS room_id,
+          lower(regexp_replace(btrim(item.value), '\\s+', ' ', 'g')) AS normalized,
+          regexp_replace(btrim(item.value), '\\s+', ' ', 'g') AS spelling
+        FROM booking.rooms r
+        CROSS JOIN LATERAL jsonb_array_elements_text(COALESCE(r.equipment, '[]'::jsonb)) item(value)
+        WHERE r.active = true AND btrim(item.value) <> ''
+      ), counts AS (
+        SELECT normalized, count(DISTINCT room_id)::int AS room_count FROM values_by_room GROUP BY normalized
+      ), spellings AS (
+        SELECT normalized, spelling, count(*) AS uses,
+          row_number() OVER (PARTITION BY normalized ORDER BY count(*) DESC, lower(spelling), spelling) AS rank
+        FROM values_by_room GROUP BY normalized, spelling
+      )
+      SELECT spellings.spelling AS name, counts.room_count
+      FROM spellings JOIN counts USING (normalized) WHERE spellings.rank = 1
+      ORDER BY counts.room_count DESC, lower(spellings.spelling), spellings.spelling`);
+    return rows;
+  }
+
   async getRoom(id, includeInactive = false) {
     const { rows } = await this.pool.query(`SELECT r.* FROM booking.rooms r
       WHERE r.id = $1 AND ($2::boolean OR r.active = true)`, [id, includeInactive]);
     return rows[0] || null;
+  }
+
+  async listFutureRoomBookings(roomId, fromDate) {
+    const { rows } = await this.pool.query(`SELECT id, booking_code, check_in_date, check_out_date
+      FROM booking.bookings WHERE room_id = $1 AND status = 'CONFIRMED' AND check_out_date >= $2
+      ORDER BY check_in_date, booking_code`, [roomId, fromDate]);
+    return rows;
   }
 
   // Tìm phòng đang hoạt động. Nếu có check_in/check_out thì loại phòng đã có đơn CONFIRMED chồng khoảng ngày [in, out).
@@ -68,6 +96,21 @@ export class BookingRepository {
     [filters.guests ?? null, filters.roomType ?? null, filters.minPrice ?? null, filters.maxPrice ?? null,
       filters.checkIn ?? null, filters.checkOut ?? null, filters.limit, (filters.page - 1) * filters.limit]);
     return { rooms: rows.map(({ total_count: _total, ...room }) => room), total: rows[0]?.total_count ?? 0 };
+  }
+
+  async listSimilarRooms(room, { checkIn, checkOut, limit }) {
+    const { rows } = await this.pool.query(`SELECT candidate.* FROM booking.rooms candidate
+      WHERE candidate.active = true AND candidate.id <> $1
+        AND ($4::date IS NULL OR NOT EXISTS (
+          SELECT 1 FROM booking.bookings b WHERE b.room_id = candidate.id AND b.status = 'CONFIRMED'
+            AND daterange(b.check_in_date,b.check_out_date,'[)') && daterange($4::date,$5::date,'[)')))
+        AND ($4::date IS NULL OR NOT EXISTS (
+          SELECT 1 FROM booking.maintenance_requests mr WHERE mr.room_id = candidate.id
+            AND mr.status IN ('OPEN','IN_PROGRESS') AND mr.block_start_date IS NOT NULL
+            AND daterange(mr.block_start_date,COALESCE(mr.block_end_date,'infinity'::date),'[)') && daterange($4::date,$5::date,'[)')))
+      ORDER BY (candidate.room_type = $2) DESC, abs(candidate.price_per_night - $3), abs(candidate.capacity - $6), candidate.room_number
+      LIMIT $7`, [room.id, room.room_type, room.price_per_night, checkIn ?? null, checkOut ?? null, room.capacity, limit]);
+    return rows;
   }
 
   async isRoomAvailable(roomId, checkIn, checkOut) {
@@ -221,6 +264,13 @@ export class BookingRepository {
   async markCancelled(db, id, reason) {
     await db.query(`UPDATE booking.bookings SET status = 'CANCELLED', cancel_reason = $2,
       updated_at = now() WHERE id = $1`, [id, reason]);
+    return this.getBookingView(db, id);
+  }
+
+  async rescheduleBooking(db, id, { checkInDate, checkOutDate, nights, totalPrice }) {
+    await db.query(`UPDATE booking.bookings SET check_in_date = $2, check_out_date = $3,
+      nights = $4, total_price = $5, updated_at = now() WHERE id = $1`,
+    [id, checkInDate, checkOutDate, nights, totalPrice]);
     return this.getBookingView(db, id);
   }
 
