@@ -23,6 +23,14 @@ const bookingSchema = z.object({
   }
 });
 
+const rescheduleSchema = z.object({
+  check_in_date: z.iso.date(),
+  check_out_date: z.iso.date(),
+}).strict().superRefine((value, ctx) => validateStay({
+  check_in: value.check_in_date,
+  check_out: value.check_out_date,
+}, ctx));
+
 // Query tìm phòng / xem phòng: dùng check_in / check_out.
 function validateStay(value, ctx) {
   if (!value.check_in && !value.check_out) return;
@@ -72,6 +80,18 @@ const alternativesQuerySchema = z.object({
   check_out: z.iso.date(),
   guests: z.coerce.number().int().min(1).max(20).optional(),
 }).superRefine(validateStay);
+
+const similarQuerySchema = z.object({
+  check_in: z.iso.date().optional(),
+  check_out: z.iso.date().optional(),
+  limit: z.coerce.number().int().min(1).max(8).default(4),
+}).superRefine((value, ctx) => {
+  if (Boolean(value.check_in) !== Boolean(value.check_out)) {
+    ctx.addIssue({ code: 'custom', path: [value.check_in ? 'check_out' : 'check_in'], message: 'Cần cung cấp cả check_in và check_out' });
+    return;
+  }
+  if (value.check_in) validateStay({ check_in: value.check_in, check_out: value.check_out }, ctx);
+});
 
 // Lịch ngày kín của một phòng (mặc định: hôm nay + 90 ngày).
 const unavailableQuerySchema = z.object({
@@ -141,7 +161,7 @@ const roomCreateSchema = z.object({
   featured: z.boolean().default(false),
   description: z.string().trim().max(2000).default(''),
   palette: z.array(z.string().trim().min(1).max(20)).max(10).default([]),
-  equipment: z.array(z.string().trim().min(1).max(100)).max(100).default([]),
+  equipment: z.array(z.string().trim().max(100)).max(100).default([]),
   active: z.boolean().default(true),
 }).strict();
 
@@ -188,6 +208,8 @@ export function createBookingController({ bookingService, paymentService, review
     searchRooms: async (req, res) =>
       res.json(await bookingService.searchRooms(searchQuerySchema.parse(req.query))),
 
+    listAmenities: async (_req, res) => res.json({ data: await bookingService.listAmenities() }),
+
     getRoom: async (req, res) => {
       const room = await bookingService.getRoomDetail(
         uuid.parse(req.params.id),
@@ -209,6 +231,11 @@ export function createBookingController({ bookingService, paymentService, review
         uuid.parse(req.params.id),
         alternativesQuerySchema.parse(req.query),
       );
+      res.json({ data });
+    },
+
+    similar: async (req, res) => {
+      const data = await bookingService.getSimilarRooms(uuid.parse(req.params.id), similarQuerySchema.parse(req.query));
       res.json({ data });
     },
 
@@ -282,6 +309,15 @@ export function createBookingController({ bookingService, paymentService, review
       );
 
       await dispatchAfterCommit(result.eventId, req.requestId);
+      res.json({ data: result.booking });
+    },
+
+    rescheduleMine: async (req, res) => {
+      const result = await bookingService.reschedule(
+        uuid.parse(req.params.id),
+        req.user,
+        rescheduleSchema.parse(req.body),
+      );
       res.json({ data: result.booking });
     },
 

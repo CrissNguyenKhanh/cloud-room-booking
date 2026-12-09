@@ -5,6 +5,22 @@ import { addDays, bookedNights, canCancel, freeRanges, nightsBetween, todayInVie
 
 const withoutHash = ({ request_hash: _hash, ...booking }) => booking;
 
+export function normalizeEquipment(values = []) {
+  const seen = new Set();
+  return values.map((value) => String(value).trim().replace(/\s+/g, ' ')).filter((value) => {
+    const key = value.toLocaleLowerCase('vi');
+    if (!value || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function canCustomerReschedule(booking, now) {
+  const stayActiveOrDone = ['CHECKED_IN', 'CHECKED_OUT'].includes(booking.stay_status);
+  return booking.status === 'CONFIRMED' && !stayActiveOrDone
+    && booking.payment_status !== 'PENDING' && canCancel(booking.check_in_date, now);
+}
+
 export class BookingService {
   constructor(repository, identityClient, clock = () => new Date()) {
     this.repository = repository; this.identityClient = identityClient; this.clock = clock;
@@ -24,6 +40,10 @@ export class BookingService {
     const meta = { page: query.page, limit: query.limit, total };
     if (hasStay) Object.assign(meta, { check_in: query.check_in, check_out: query.check_out, nights });
     return { data, meta };
+  }
+
+  async listAmenities() {
+    return this.repository.listAmenities();
   }
 
   async getRoomDetail(id, { check_in: checkIn, check_out: checkOut }) {
@@ -73,6 +93,12 @@ export class BookingService {
       other_rooms: rooms.filter((other) => other.id !== roomId).slice(0, 5)
         .map((other) => ({ ...other, nights, total_price: other.price_per_night * nights, available: true }))
     };
+  }
+
+  async getSimilarRooms(roomId, { check_in: checkIn, check_out: checkOut, limit = 4 }) {
+    const room = await this.repository.getRoom(roomId);
+    if (!room) throw new ApiError(404, 'ROOM_NOT_FOUND', 'Khong tim thay phong');
+    return this.repository.listSimilarRooms(room, { checkIn, checkOut, limit });
   }
 
   // ---------- Đặt phòng ----------
@@ -211,15 +237,75 @@ export class BookingService {
 
   async listMine(userId, query) {
     const { bookings, total } = await this.repository.listMine(userId, { ...query, today: todayInVietnam(this.clock()) });
-    return { data: bookings, meta: { page: query.page, limit: query.limit, total } };
+    return { data: bookings.map((booking) => ({
+      ...booking,
+      can_reschedule: canCustomerReschedule(booking, this.clock()),
+    })), meta: { page: query.page, limit: query.limit, total } };
   }
 
   async getMine(id, actor) {
     const booking = await this.repository.getBookingView(this.repository.pool, id);
     if (!booking || booking.user_id !== actor.id) throw new ApiError(404, 'BOOKING_NOT_FOUND', 'Không tìm thấy lịch đặt');
-    const stayActiveOrDone = ['CHECKED_IN', 'CHECKED_OUT'].includes(booking.stay_status);
-    return { ...booking, can_cancel: booking.status === 'CONFIRMED' && !stayActiveOrDone
-      && booking.payment_status !== 'SUCCEEDED' && canCancel(booking.check_in_date, this.clock()) };
+    const now = this.clock();
+    return { ...booking,
+      can_cancel: booking.status === 'CONFIRMED' && !['CHECKED_IN', 'CHECKED_OUT'].includes(booking.stay_status)
+        && booking.payment_status !== 'SUCCEEDED' && canCancel(booking.check_in_date, now),
+      can_reschedule: canCustomerReschedule(booking, now),
+    };
+  }
+
+  async reschedule(id, actor, { check_in_date: checkInDate, check_out_date: checkOutDate }) {
+    try {
+      return await this.repository.transaction(async (db) => {
+        const booking = await this.repository.findBooking(db, id);
+        if (!booking || booking.user_id !== actor.id) {
+          throw new ApiError(404, 'BOOKING_NOT_FOUND', 'Không tìm thấy lịch đặt');
+        }
+        if (booking.status !== 'CONFIRMED') {
+          throw new ApiError(409, 'BOOKING_NOT_RESCHEDULABLE', 'Đơn đặt phòng không thể đổi lịch ở trạng thái hiện tại');
+        }
+        const stay = await this.repository.findStayForBooking(db, id);
+        if (['CHECKED_IN', 'CHECKED_OUT'].includes(stay?.status ?? booking.stay_status)) {
+          throw new ApiError(409, 'STAY_ALREADY_ACTIVE', 'Không thể đổi lịch khi kỳ lưu trú đã bắt đầu hoặc kết thúc');
+        }
+        if (booking.check_in_date === checkInDate && booking.check_out_date === checkOutDate) {
+          return { booking: await this.repository.getBookingView(db, id), replayed: true };
+        }
+        if (!canCancel(booking.check_in_date, this.clock())) {
+          throw new ApiError(409, 'RESCHEDULE_WINDOW_PASSED', 'Đã quá hạn đổi lịch: cần đổi trước 14:00 ngày trước khi nhận phòng');
+        }
+
+        const room = await this.repository.findActiveRoom(db, booking.room_id);
+        if (!room) throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng đang hoạt động');
+
+        const activePayment = await this.repository.findActivePayment(db, id, true);
+        if (activePayment?.status === 'PENDING') {
+          throw new ApiError(409, 'PAYMENT_IN_PROGRESS', 'Thanh toán đang được xử lý, vui lòng thử lại sau');
+        }
+        const paid = await this.repository.hasSuccessfulPayment(db, id);
+        const nights = nightsBetween(checkInDate, checkOutDate);
+        const totalPrice = Number(booking.price_per_night) * nights;
+        if (paid && nights !== Number(booking.nights)) {
+          throw new ApiError(409, 'RESCHEDULE_REQUIRES_PAYMENT_ADJUSTMENT', 'Số đêm mới làm thay đổi tổng tiền; cần điều chỉnh thanh toán trước khi đổi lịch');
+        }
+        if (await this.repository.hasMaintenanceConflict(db, room.id, checkInDate, checkOutDate)) {
+          throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Phòng bị chặn bảo trì trong khoảng thời gian này');
+        }
+
+        const updated = await this.repository.rescheduleBooking(db, id, {
+          checkInDate,
+          checkOutDate,
+          nights,
+          totalPrice,
+        });
+        return { booking: updated, replayed: false };
+      });
+    } catch (error) {
+      if (error.code === '23P01') {
+        throw new ApiError(409, 'ROOM_UNAVAILABLE', 'Phòng đã được đặt trong khoảng thời gian này');
+      }
+      throw error;
+    }
   }
 
   // Khách chỉ được hủy trước giờ nhận phòng (14:00) ít nhất 24 giờ; admin hủy bất cứ lúc nào.
@@ -260,9 +346,10 @@ export class BookingService {
     return { data: bookings, meta: { page: query.page, limit: query.limit, total } };
   }
   async createRoom(data) {
-    try { return await this.repository.createRoom(data); } catch (error) { throw this.mapRoomError(error); }
+    try { return await this.repository.createRoom({ ...data, equipment: normalizeEquipment(data.equipment) }); } catch (error) { throw this.mapRoomError(error); }
   }
   async updateRoom(id, data) {
+    if (data.equipment !== undefined) data = { ...data, equipment: normalizeEquipment(data.equipment) };
     let room;
     try { room = await this.repository.updateRoom(id, data); } catch (error) { throw this.mapRoomError(error); }
     if (!room) throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng');

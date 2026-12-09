@@ -6,7 +6,7 @@ import pg from 'pg';
 import { randomUUID } from 'node:crypto';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config/env.js';
-import { BookingService } from '../src/services/booking-service.js';
+import { BookingService, normalizeEquipment } from '../src/services/booking-service.js';
 import { cancellationDeadline, canCancel } from '../src/utils/stay.js';
 import '../src/config/database.js';
 
@@ -15,6 +15,21 @@ const room2Id = '22222222-2222-4222-8222-222222222222';
 const userA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const userB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const futureDate = (days = 3) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
+
+test('equipment normalization trims, collapses whitespace and deduplicates case-insensitively', () => {
+  assert.deepEqual(normalizeEquipment([' Wi-Fi  tốc độ cao ', 'wifi', 'wi-fi TỐC ĐỘ CAO', '  ', 'TV']), ['Wi-Fi tốc độ cao', 'wifi', 'TV']);
+});
+
+test('similar room service requires an active source room and applies date/limit filters', async () => {
+  const expected = [{ id: room2Id }];
+  const repository = {
+    getRoom: async (id) => id === roomId ? { id, room_type: 'deluxe', price_per_night: 100, capacity: 2 } : null,
+    listSimilarRooms: async (_source, filters) => { assert.deepEqual(filters, { checkIn: '2030-01-10', checkOut: '2030-01-12', limit: 3 }); return expected; },
+  };
+  const service = new BookingService(repository, identityClient);
+  assert.deepEqual(await service.getSimilarRooms(roomId, { check_in: '2030-01-10', check_out: '2030-01-12', limit: 3 }), expected);
+  await assert.rejects(service.getSimilarRooms(room2Id, {}), { code: 'ROOM_NOT_FOUND' });
+});
 const config = {
   nodeEnv: 'test', frontendOrigin: 'http://localhost:5173', serviceName: 'booking-service',
   jwtSecret: 'test-secret-that-is-at-least-thirty-two-characters', jwtIssuer: 'test-issuer', jwtAudience: 'test-audience',
@@ -49,6 +64,8 @@ class FakeRepository {
     ];
     this.bookings = [];
     this.outbox = [];
+    this.stays = [];
+    this.rescheduleUpdates = 0;
     this.queue = Promise.resolve();
   }
   async transaction(work) {
@@ -95,8 +112,25 @@ class FakeRepository {
     return { bookings: bookings.slice(start, start + limit), total: bookings.length };
   }
   async findBooking(_db, id) { return this.bookings.find((b) => b.id === id) || null; }
+  async findStayForBooking(_db, id) { return this.stays.find((stay) => stay.bookingId === id) || null; }
+  async findActivePayment(_db, id) {
+    const booking = this.bookings.find((candidate) => candidate.id === id);
+    return ['PENDING', 'SUCCEEDED'].includes(booking?.payment_status)
+      ? { status: booking.payment_status }
+      : null;
+  }
+  async rescheduleBooking(_db, id, { checkInDate, checkOutDate, nights, totalPrice }) {
+    const booking = this.bookings.find((candidate) => candidate.id === id);
+    if (this.bookings.some((other) => other.id !== id && other.room_id === booking.room_id
+      && other.status === 'CONFIRMED' && other.check_in_date < checkOutDate && checkInDate < other.check_out_date)) {
+      throw Object.assign(new Error('exclusion violation'), { code: '23P01' });
+    }
+    Object.assign(booking, { check_in_date: checkInDate, check_out_date: checkOutDate, nights, total_price: totalPrice });
+    this.rescheduleUpdates += 1;
+    return this.getBookingView(_db, id);
+  }
   async markCancelled(_db, id, reason) { const booking = this.bookings.find((b) => b.id === id); booking.status = 'CANCELLED'; booking.cancel_reason = reason; return this.getBookingView(_db, id); }
-  async hasSuccessfulPayment() { return false; }
+  async hasSuccessfulPayment(_db, id) { return this.bookings.find((booking) => booking.id === id)?.payment_status === 'SUCCEEDED'; }
   async getOutbox(id) { return this.outbox.find((event) => event.event_id === id) || null; }
   async listDueOutbox() { return this.outbox.filter((event) => event.status === 'PENDING'); }
   async markOutboxSent(id) { this.outbox.find((event) => event.event_id === id).status = 'SENT'; }
@@ -118,6 +152,10 @@ function stay(offset = 3) {
 }
 function postBooking(app, user, key, payload = { room_id: roomId, ...stay(), guests: 2 }) {
   return request(app).post('/api/v1/bookings').set('Authorization', `Bearer ${token(user)}`).set('Idempotency-Key', key).send(payload);
+}
+function postReschedule(app, user, id, dates) {
+  return request(app).post(`/api/v1/bookings/${id}/reschedule`)
+    .set('Authorization', `Bearer ${token(user)}`).send(dates);
 }
 
 test('environment defaults the database connection timeout to 10000 ms', () => {
@@ -260,6 +298,129 @@ test('notification failure does not roll back a committed booking', async () => 
   const response = await postBooking(app, userA, 'notification-down-key');
   assert.equal(response.status, 201); assert.equal(repository.bookings.length, 1);
   assert.equal(repository.outbox[0].status, 'PENDING');
+});
+
+test('reschedules a booking in place, keeps its identity and creates no extra booking or event', async () => {
+  const { app, repository } = fixture();
+  const created = await postBooking(app, userA, 'reschedule-success-key');
+  const original = created.body.data;
+  const dates = { check_in_date: futureDate(4), check_out_date: futureDate(6) };
+
+  const response = await postReschedule(app, userA, original.id, dates);
+
+  assert.equal(response.status, 200);
+  assert.equal(response.body.data.id, original.id);
+  assert.equal(response.body.data.booking_code, original.booking_code);
+  assert.deepEqual([response.body.data.check_in_date, response.body.data.check_out_date], [dates.check_in_date, dates.check_out_date]);
+  assert.equal(response.body.data.total_price, original.total_price);
+  assert.equal(repository.bookings.length, 1);
+  assert.equal(repository.outbox.length, 1);
+  assert.equal(repository.rescheduleUpdates, 1);
+});
+
+test('reschedule returns 404 to another owner and rejects cancelled, checked-in, and expired bookings', async () => {
+  const { app, repository } = fixture();
+  const created = await postBooking(app, userA, 'reschedule-guards-key');
+  const id = created.body.data.id;
+  const dates = { check_in_date: futureDate(8), check_out_date: futureDate(10) };
+
+  const otherOwner = await postReschedule(app, userB, id, dates);
+  assert.equal(otherOwner.status, 404);
+  assert.equal(otherOwner.body.error.code, 'BOOKING_NOT_FOUND');
+
+  repository.bookings[0].status = 'CANCELLED';
+  const cancelled = await postReschedule(app, userA, id, dates);
+  assert.equal(cancelled.status, 409);
+  assert.equal(cancelled.body.error.code, 'BOOKING_NOT_RESCHEDULABLE');
+  repository.bookings[0].status = 'CONFIRMED';
+
+  repository.stays.push({ bookingId: id, status: 'CHECKED_IN' });
+  const checkedIn = await postReschedule(app, userA, id, dates);
+  assert.equal(checkedIn.status, 409);
+  assert.equal(checkedIn.body.error.code, 'STAY_ALREADY_ACTIVE');
+  repository.stays.length = 0;
+
+  repository.bookings[0].check_in_date = '2020-01-01';
+  repository.bookings[0].check_out_date = '2020-01-03';
+  const expired = await postReschedule(app, userA, id, dates);
+  assert.equal(expired.status, 409);
+  assert.equal(expired.body.error.code, 'RESCHEDULE_WINDOW_PASSED');
+  assert.equal(repository.rescheduleUpdates, 0);
+});
+
+test('reschedule rejects overlapping bookings but allows a range that overlaps the same booking', async () => {
+  const { app, repository } = fixture();
+  const first = await postBooking(app, userA, 'reschedule-overlap-a', {
+    room_id: roomId, check_in_date: futureDate(3), check_out_date: futureDate(5), guests: 2,
+  });
+  const other = await postBooking(app, userB, 'reschedule-overlap-b', {
+    room_id: roomId, check_in_date: futureDate(7), check_out_date: futureDate(9), guests: 2,
+  });
+  assert.equal(other.status, 201);
+
+  const conflict = await postReschedule(app, userA, first.body.data.id, {
+    check_in_date: futureDate(7), check_out_date: futureDate(9),
+  });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.body.error.code, 'ROOM_UNAVAILABLE');
+  assert.equal(repository.bookings.length, 2);
+
+  const ownOverlap = await postReschedule(app, userA, first.body.data.id, {
+    check_in_date: futureDate(4), check_out_date: futureDate(6),
+  });
+  assert.equal(ownOverlap.status, 200);
+  assert.deepEqual([ownOverlap.body.data.check_in_date, ownOverlap.body.data.check_out_date], [futureDate(4), futureDate(6)]);
+});
+
+test('paid booking may move without changing nights; price changes and pending payments are rejected', async () => {
+  const { app, repository } = fixture();
+  const created = await postBooking(app, userA, 'reschedule-paid-key');
+  const id = created.body.data.id;
+  repository.bookings[0].payment_status = 'SUCCEEDED';
+
+  const sameNights = await postReschedule(app, userA, id, {
+    check_in_date: futureDate(5), check_out_date: futureDate(7),
+  });
+  assert.equal(sameNights.status, 200);
+  assert.equal(sameNights.body.data.total_price, created.body.data.total_price);
+
+  const differentNights = await postReschedule(app, userA, id, {
+    check_in_date: futureDate(8), check_out_date: futureDate(11),
+  });
+  assert.equal(differentNights.status, 409);
+  assert.equal(differentNights.body.error.code, 'RESCHEDULE_REQUIRES_PAYMENT_ADJUSTMENT');
+
+  repository.bookings[0].payment_status = 'PENDING';
+  const pending = await postReschedule(app, userA, id, {
+    check_in_date: futureDate(8), check_out_date: futureDate(10),
+  });
+  assert.equal(pending.status, 409);
+  assert.equal(pending.body.error.code, 'PAYMENT_IN_PROGRESS');
+});
+
+test('same-date reschedule is idempotent and invalid date ranges are rejected', async () => {
+  const { app, repository } = fixture();
+  const created = await postBooking(app, userA, 'reschedule-idempotent-key');
+  const dates = { check_in_date: created.body.data.check_in_date, check_out_date: created.body.data.check_out_date };
+  const beforeEvents = repository.outbox.length;
+  const replay = await postReschedule(app, userA, created.body.data.id, dates);
+  assert.equal(replay.status, 200);
+  assert.equal(repository.rescheduleUpdates, 0);
+  assert.equal(repository.bookings.length, 1);
+  assert.equal(repository.outbox.length, beforeEvents);
+
+  const invalid = await postReschedule(app, userA, created.body.data.id, {
+    check_in_date: futureDate(8), check_out_date: futureDate(8),
+  });
+  assert.equal(invalid.status, 400);
+  assert.equal(invalid.body.error.code, 'VALIDATION_ERROR');
+
+  const detail = await request(app).get(`/api/v1/bookings/${created.body.data.id}`)
+    .set('Authorization', `Bearer ${token(userA)}`);
+  const list = await request(app).get('/api/v1/bookings/me')
+    .set('Authorization', `Bearer ${token(userA)}`);
+  assert.equal(detail.body.data.can_reschedule, true);
+  assert.equal(list.body.data[0].can_reschedule, true);
 });
 
 test('cancelling a booking releases its date range and stores the reason', async () => {

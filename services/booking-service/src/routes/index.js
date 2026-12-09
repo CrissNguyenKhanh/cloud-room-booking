@@ -34,12 +34,14 @@ export function createRoutes({
 
   // ----- Public: phòng, media và đánh giá -----
   router.get('/api/v1/rooms', asyncHandler(controller.listRooms));
+  router.get('/api/v1/amenities', asyncHandler(controller.listAmenities));
   router.get('/api/v1/rooms/search', asyncHandler(controller.searchRooms));
   router.get('/api/v1/rooms/:id/media', asyncHandler(mediaController.listPublicMedia));
   router.get('/api/v1/rooms/:id/reviews', asyncHandler(reviewController.roomReviews));
   router.get('/api/v1/rooms/:id', asyncHandler(controller.getRoom));
   router.get('/api/v1/rooms/:id/unavailable-dates', asyncHandler(controller.unavailableDates));
   router.get('/api/v1/rooms/:id/alternatives', asyncHandler(controller.alternatives));
+  router.get('/api/v1/rooms/:id/similar', asyncHandler(controller.similar));
 
   // ----- Booking, Payment, Review & Stay Requests (khách đã đăng nhập) -----
   router.post('/api/v1/bookings', auth, asyncHandler(controller.createBooking));
@@ -52,6 +54,7 @@ export function createRoutes({
   router.post('/api/v1/bookings/:id/review', auth, asyncHandler(reviewController.createReview));
   router.get('/api/v1/bookings/:id/review', auth, asyncHandler(reviewController.getBookingReview));
   router.post('/api/v1/bookings/:id/cancel', auth, asyncHandler(controller.cancelMine));
+  router.post('/api/v1/bookings/:id/reschedule', auth, asyncHandler(controller.rescheduleMine));
 
   router.get('/api/v1/reviews/me', auth, asyncHandler(reviewController.myReviews));
   router.patch('/api/v1/reviews/:id', auth, asyncHandler(reviewController.updateReview));
