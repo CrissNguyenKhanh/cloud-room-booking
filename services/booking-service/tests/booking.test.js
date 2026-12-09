@@ -7,17 +7,43 @@ import { randomUUID } from 'node:crypto';
 import { createApp } from '../src/app.js';
 import { loadConfig } from '../src/config/env.js';
 import { BookingService, normalizeEquipment } from '../src/services/booking-service.js';
+import { BookingRepository } from '../src/repositories/booking-repository.js';
 import { cancellationDeadline, canCancel } from '../src/utils/stay.js';
 import '../src/config/database.js';
 
 const roomId = '11111111-1111-4111-8111-111111111111';
 const room2Id = '22222222-2222-4222-8222-222222222222';
+const room3Id = '33333333-3333-4333-8333-333333333333';
+const room4Id = '44444444-4444-4444-8444-444444444444';
 const userA = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const userB = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const futureDate = (days = 3) => new Date(Date.now() + days * 86400000).toISOString().slice(0, 10);
 
 test('equipment normalization trims, collapses whitespace and deduplicates case-insensitively', () => {
   assert.deepEqual(normalizeEquipment([' Wi-Fi  tốc độ cao ', 'wifi', 'wi-fi TỐC ĐỘ CAO', '  ', 'TV']), ['Wi-Fi tốc độ cao', 'wifi', 'TV']);
+});
+
+test('room create and update normalize equipment before reaching repository', async () => {
+  const calls = [];
+  const repository = {
+    createRoom: async (payload) => { calls.push(payload); return payload; },
+    updateRoom: async (_id, payload) => { calls.push(payload); return payload; },
+  };
+  const service = new BookingService(repository, identityClient);
+  await service.createRoom({ name: 'Suite', equipment: [' Wi-Fi  ', 'wi-fi', ' ', '  Smart   TV '] });
+  await service.updateRoom(roomId, { equipment: ['  Wi-Fi', 'WI-FI', 'Air  conditioning '] });
+  assert.deepEqual(calls.map((call) => call.equipment), [['Wi-Fi', 'Smart TV'], ['Wi-Fi', 'Air conditioning']]);
+});
+
+test('amenity aggregation SQL counts active rooms and deterministically selects common spellings', async () => {
+  let query = '';
+  const repository = new BookingRepository({ query: async (sql) => { query = sql; return { rows: [{ name: 'Wi-Fi', room_count: 3 }] }; } });
+  assert.deepEqual(await repository.listAmenities(), [{ name: 'Wi-Fi', room_count: 3 }]);
+  assert.match(query, /r\.active = true/);
+  assert.match(query, /jsonb_array_elements_text/);
+  assert.match(query, /count\(DISTINCT room_id\)/);
+  assert.match(query, /row_number\(\) OVER/);
+  assert.match(query, /ORDER BY counts\.room_count DESC/);
 });
 
 test('similar room service requires an active source room and applies date/limit filters', async () => {
@@ -29,6 +55,26 @@ test('similar room service requires an active source room and applies date/limit
   const service = new BookingService(repository, identityClient);
   assert.deepEqual(await service.getSimilarRooms(roomId, { check_in: '2030-01-10', check_out: '2030-01-12', limit: 3 }), expected);
   await assert.rejects(service.getSimilarRooms(room2Id, {}), { code: 'ROOM_NOT_FOUND' });
+});
+
+test('similar rooms excludes source and inactive rooms, ranks by contract, filters dates and validates limits', async () => {
+  const { app, repository } = fixture();
+  repository.rooms.push(
+    { id: room3Id, room_number: '103', name: 'Deluxe 103', room_type: 'deluxe', capacity: 4, price_per_night: 1100000, equipment: [], active: true },
+    { id: room4Id, room_number: '104', name: 'Deluxe 104', room_type: 'deluxe', capacity: 4, price_per_night: 1100000, equipment: [], active: true },
+    { id: randomUUID(), room_number: '105', name: 'Inactive', room_type: 'deluxe', capacity: 4, price_per_night: 1000000, equipment: [], active: false },
+  );
+  const response = await request(app).get(`/api/v1/rooms/${roomId}/similar?limit=2`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.data.map((room) => room.id), [room3Id, room4Id]);
+  repository.bookings.push({ room_id: room3Id, status: 'CONFIRMED', check_in_date: futureDate(20), check_out_date: futureDate(23) });
+  const filtered = await request(app).get(`/api/v1/rooms/${roomId}/similar?check_in=${futureDate(21)}&check_out=${futureDate(22)}`);
+  assert.equal(filtered.status, 200);
+  assert.equal(filtered.body.data.some((room) => room.id === room3Id), false);
+  const invalidLimit = await request(app).get(`/api/v1/rooms/${roomId}/similar?limit=9`);
+  assert.equal(invalidLimit.status, 400);
+  const missingSource = await request(app).get(`/api/v1/rooms/${randomUUID()}/similar`);
+  assert.equal(missingSource.status, 404);
 });
 const config = {
   nodeEnv: 'test', frontendOrigin: 'http://localhost:5173', serviceName: 'booking-service',
@@ -99,11 +145,20 @@ class FakeRepository {
   }
   async listRooms({ includeInactive = false } = {}) { return this.rooms.filter((r) => includeInactive || r.active); }
   async getRoom(id, includeInactive = false) { return this.rooms.find((r) => r.id === id && (includeInactive || r.active)) || null; }
+  async listSimilarRooms(source, { checkIn, checkOut, limit }) {
+    return this.rooms.filter((room) => room.active && room.id !== source.id && (!checkIn || !this.bookings.some((booking) =>
+      booking.room_id === room.id && booking.status === 'CONFIRMED' && booking.check_in_date < checkOut && checkIn < booking.check_out_date)))
+      .sort((left, right) => Number(right.room_type === source.room_type) - Number(left.room_type === source.room_type)
+        || Math.abs(left.price_per_night - source.price_per_night) - Math.abs(right.price_per_night - source.price_per_night)
+        || Math.abs(left.capacity - source.capacity) - Math.abs(right.capacity - source.capacity)
+        || left.room_number.localeCompare(right.room_number)).slice(0, limit);
+  }
   async getBookingView(_db, id) {
     const found = this.bookings.find((b) => b.id === id);
     if (!found) return null;
     const { request_hash: _hash, ...booking } = found;
-    return booking;
+    const stay = this.stays.find((item) => item.bookingId === id);
+    return { ...booking, stay_status: stay?.status ?? booking.stay_status };
   }
   async listMine(userId, { status, when, today, page = 1, limit = 10 } = {}) {
     const bookings = this.bookings.filter((b) => b.user_id === userId && (!status || b.status === status)
@@ -414,6 +469,11 @@ test('same-date reschedule is idempotent and invalid date ranges are rejected', 
   });
   assert.equal(invalid.status, 400);
   assert.equal(invalid.body.error.code, 'VALIDATION_ERROR');
+  const past = await postReschedule(app, userA, created.body.data.id, {
+    check_in_date: '2020-01-01', check_out_date: '2020-01-03',
+  });
+  assert.equal(past.status, 400);
+  assert.equal(past.body.error.code, 'VALIDATION_ERROR');
 
   const detail = await request(app).get(`/api/v1/bookings/${created.body.data.id}`)
     .set('Authorization', `Bearer ${token(userA)}`);
@@ -421,6 +481,28 @@ test('same-date reschedule is idempotent and invalid date ranges are rejected', 
     .set('Authorization', `Bearer ${token(userA)}`);
   assert.equal(detail.body.data.can_reschedule, true);
   assert.equal(list.body.data[0].can_reschedule, true);
+});
+
+test('can_reschedule is false for cancelled, active or completed stays, pending payment and expired window', async () => {
+  const { app, repository } = fixture();
+  const created = await postBooking(app, userA, 'reschedule-capabilities-key');
+  const id = created.body.data.id;
+  const detail = async () => request(app).get(`/api/v1/bookings/${id}`).set('Authorization', `Bearer ${token(userA)}`);
+  repository.bookings[0].payment_status = 'SUCCEEDED';
+  assert.equal((await detail()).body.data.can_reschedule, true);
+  repository.bookings[0].payment_status = 'PENDING';
+  assert.equal((await detail()).body.data.can_reschedule, false);
+  repository.bookings[0].payment_status = 'UNPAID';
+  repository.bookings[0].status = 'CANCELLED';
+  assert.equal((await detail()).body.data.can_reschedule, false);
+  repository.bookings[0].status = 'CONFIRMED';
+  repository.stays.push({ bookingId: id, status: 'CHECKED_IN' });
+  assert.equal((await detail()).body.data.can_reschedule, false);
+  repository.stays[0].status = 'CHECKED_OUT';
+  assert.equal((await detail()).body.data.can_reschedule, false);
+  repository.stays.length = 0;
+  repository.bookings[0].check_in_date = '2020-01-01';
+  assert.equal((await detail()).body.data.can_reschedule, false);
 });
 
 test('cancelling a booking releases its date range and stores the reason', async () => {
