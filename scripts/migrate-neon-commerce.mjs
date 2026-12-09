@@ -42,6 +42,8 @@ export function validateTarget(raw, { apply = false, confirmHost, localTest = fa
   guard(decodeURIComponent(url.username) === 'neondb_owner', 'Expected neondb_owner.');
   const database = decodeURIComponent(url.pathname.slice(1));
   guard(database === 'neondb' || (isLocal && /^cloudstay_hien_[a-z_]+$/.test(database)), 'Expected neondb.');
+  const parameterNames = [...url.searchParams.keys()];
+  guard(parameterNames.length === new Set(parameterNames).size, 'Duplicate connection parameters are forbidden.');
   guard(!url.hash && [...url.searchParams.keys()].every(k => ['sslmode', 'channel_binding'].includes(k)),
     'Connection overrides are forbidden.');
   guard(isLocal || ((!url.port || url.port === '5432') && url.searchParams.get('sslmode') === 'require'),

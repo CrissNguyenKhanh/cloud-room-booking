@@ -14,7 +14,8 @@ test('Commerce migration runner rejects alternate role, database, port, override
   const base = url(ALLOWED_HOSTS[0]);
   for (const raw of [base.replace('neondb_owner', 'booking_app'), base.replace('/neondb?', '/other?'),
     base.replace('/neondb?', ':5433/neondb?'), base.replace('sslmode=require', 'sslmode=disable'),
-    base+'&host=evil.test', base+'&options=-csearch_path=evil', base+'#secret', 'invalid']) {
+    base+'&host=evil.test', base+'&options=-csearch_path=evil', base+'&sslmode=disable',
+    base+'&channel_binding=require&channel_binding=disable', base+'#secret', 'invalid']) {
     assert.throws(() => validateTarget(raw));
   }
   assert.throws(() => validateTarget(base, { apply: true }));
