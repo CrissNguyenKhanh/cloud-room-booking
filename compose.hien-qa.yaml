@@ -1,0 +1,35 @@
+name: cloudstay-hien-qa
+x-runtime: &runtime
+  env_file: ${CLOUDSTAY_HIEN_QA_ENV_FILE:?Set a local QA env file}
+  command: ["node", "src/server.js"]
+  environment:
+    PORT: 3000
+    NODE_OPTIONS: --max-old-space-size=192 --max-semi-space-size=8
+  networks: [hien-qa]
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+    interval: 5s
+    timeout: 4s
+    retries: 20
+services:
+  identity-service:
+    <<: *runtime
+    build: ./services/identity-service
+    ports: ["127.0.0.1:3101:3000"]
+  notification-service:
+    <<: *runtime
+    build: ./services/notification-service
+    ports: ["127.0.0.1:3103:3000"]
+    depends_on:
+      identity-service: {condition: service_healthy}
+  booking-service:
+    <<: *runtime
+    build: ./services/booking-service
+    ports: ["127.0.0.1:3102:3000"]
+    depends_on:
+      identity-service: {condition: service_healthy}
+      notification-service: {condition: service_healthy}
+networks:
+  hien-qa:
+    external: true
+    name: cloudstay-hien-qa-net

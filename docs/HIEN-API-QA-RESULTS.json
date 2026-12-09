@@ -1,0 +1,86 @@
+{
+  "date": "2026-12-09",
+  "target": "Docker QA loopback 3101–3103 / PostgreSQL 55435",
+  "results": [
+    {
+      "name": "Docker health and readiness: Identity, Booking, Notification",
+      "status": "PASS"
+    },
+    {
+      "name": "K01 Customer registration/login and synthetic seven-role fixture",
+      "status": "PASS"
+    },
+    {
+      "name": "Commerce RBAC across Guest, Customer, Admin, Support, Manager, Receptionist, Housekeeping",
+      "status": "PASS"
+    },
+    {
+      "name": "Membership enrollment is idempotent and uses verified live Identity",
+      "status": "PASS"
+    },
+    {
+      "name": "Promotion and voucher administration uses Manager permission; Receptionist cannot write",
+      "status": "PASS"
+    },
+    {
+      "name": "Voucher quote, booking and idempotent replay preserve confirmed price",
+      "status": "PASS"
+    },
+    {
+      "name": "Concurrent MOCK payments and loyalty do not duplicate successful transactions",
+      "status": "PASS"
+    },
+    {
+      "name": "N07 Receptionist check-in; N15 Customer stay request",
+      "status": "PASS"
+    },
+    {
+      "name": "Service catalog, Customer ordering and Staff transitions use one shared billing contract",
+      "status": "PASS"
+    },
+    {
+      "name": "N11 Voucher Room Transfer retains immutable snapshot and recorded payment",
+      "status": "PASS"
+    },
+    {
+      "name": "N08 Checkout outbox and invoice match the paid room transaction",
+      "status": "PASS"
+    },
+    {
+      "name": "Early checkout blocks new service orders even before scheduled departure",
+      "status": "PASS"
+    },
+    {
+      "name": "IDOR: another Customer cannot access booking, payment summary, order or invoice",
+      "status": "PASS"
+    },
+    {
+      "name": "N01–N06,N10,N17,N18 Operations reads and Staff isolation",
+      "status": "PASS"
+    },
+    {
+      "name": "N09 Walk-in booking, N12–N14/N16 housekeeping assignment and maintenance conflicts",
+      "status": "PASS"
+    },
+    {
+      "name": "Voucher refund-and-cancel is idempotent, reverses loyalty, retains redemption and emits cancellation",
+      "status": "PASS"
+    },
+    {
+      "name": "Voucher usage limit serializes concurrent redemption",
+      "status": "PASS"
+    },
+    {
+      "name": "Notifications and revenue report consume live payment/refund/outbox data",
+      "status": "PASS"
+    },
+    {
+      "name": "K Support ticket and live chat REST remain operational; ADMIN audit logs accessible",
+      "status": "PASS"
+    },
+    {
+      "name": "Session revocation is enforced by Identity, Booking and Notification",
+      "status": "PASS"
+    }
+  ]
+}

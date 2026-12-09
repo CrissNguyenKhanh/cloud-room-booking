@@ -1,0 +1,26 @@
+{
+  "date": "2026-12-09",
+  "target": "isolated Docker loopback3101/3103",
+  "results": [
+    {
+      "name": "Live Identity authenticates Customer and Support WebSockets",
+      "status": "PASS"
+    },
+    {
+      "name": "Customer and Support exchange live chat messages with idempotent ACK",
+      "status": "PASS"
+    },
+    {
+      "name": "Cross-user live chat room join is denied by live authorization",
+      "status": "PASS"
+    },
+    {
+      "name": "Notification WebSocket delivers a real internal QA event once",
+      "status": "PASS"
+    },
+    {
+      "name": "Locked/revoked account cannot authenticate new sockets in Identity or Notification",
+      "status": "PASS"
+    }
+  ]
+}

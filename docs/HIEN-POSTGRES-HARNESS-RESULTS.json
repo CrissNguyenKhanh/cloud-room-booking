@@ -1,0 +1,26 @@
+{
+  "date": "2026-12-09",
+  "target": "booking_app@127.0.0.1:55435/neondb",
+  "results": [
+    {
+      "name": "payment-recovery",
+      "status": "PASS"
+    },
+    {
+      "name": "service-catalog",
+      "status": "PASS"
+    },
+    {
+      "name": "service-orders",
+      "status": "PASS"
+    },
+    {
+      "name": "service-order-management",
+      "status": "PASS"
+    },
+    {
+      "name": "service-catalog-admin",
+      "status": "PASS"
+    }
+  ]
+}

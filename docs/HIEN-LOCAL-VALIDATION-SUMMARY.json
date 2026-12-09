@@ -1,0 +1,57 @@
+{
+  "date": "2026-12-09",
+  "scope": "Local integration and release preparation only",
+  "status": "HIEN NOT READY FOR RELEASE",
+  "codeCheckpoints": {
+    "backend": "499919ec03323dc7aea3eb6eec653ef754ab245c",
+    "frontend": "058c766f8f876d3624d6d95913a09a980eaced00"
+  },
+  "integrationMerges": {
+    "backend": "d62524f3ac66a7afd289aea710aad4629a162025",
+    "frontend": "b53eb0040f5d3a212f7fd77f1e1c26fa2db24bae"
+  },
+  "automated": {
+    "backendUnit": {
+      "passed": 248,
+      "failed": 0,
+      "bookingOptInSkipped": 5
+    },
+    "postgresHarness": {
+      "passed": 5,
+      "failed": 0
+    },
+    "frontend": {
+      "passed": 287,
+      "total": 287,
+      "files": 59,
+      "failed": 0,
+      "pool": "forks",
+      "workers": 1
+    },
+    "frontendAfterFinalRefundLocale": {
+      "passed": 3,
+      "failed": 0,
+      "scope": "Locale parity and mounted language-switch regression; no executable runtime code changed after the full suite."
+    },
+    "viteBuild": "PASS"
+  },
+  "integration": {
+    "databaseGroups": 13,
+    "apiGroups": 20,
+    "realtimeGroups": 5,
+    "browserRouteChecks": 64,
+    "browserRoles": 7
+  },
+  "remaining": [
+    "Cloud Browser E2E Stage3.4–5 and ADMIN remain unverified; no production writes or deployment were authorized.",
+    "Production release must use the documented maintenance window; the old binary cannot transfer new discounted bookings.",
+    "Verify the inferred direct Neon hostname in Console before choosing it; the confirmed pooled hostname is separately allowlisted."
+  ],
+  "productionActions": {
+    "push": false,
+    "mergeMain": false,
+    "deploy": false,
+    "productionDatabaseConnection": false,
+    "productionMigration": false
+  }
+}

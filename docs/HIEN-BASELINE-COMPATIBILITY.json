@@ -1,0 +1,24 @@
+{
+  "baseline": "20cba2499b0f2704f3cd2a0a3ae591d96066ff3c",
+  "database": "local QA upgraded 001–017",
+  "results": [
+    {
+      "name": "Exact baseline 20cba249 serves room search, bookings and Operations against 001–017",
+      "status": "PASS"
+    },
+    {
+      "name": "Baseline creates a plain booking and completes MOCK payment on upgraded schema",
+      "status": "PASS"
+    },
+    {
+      "name": "Old binary Room Transfer on new discounted bookings",
+      "status": "INCOMPATIBLE",
+      "impact": "A maintenance window is required; never route new Commerce writes to the baseline binary."
+    },
+    {
+      "name": "Backward compatibility boundary: old transfer lacks guarded Commerce transaction context",
+      "status": "PASS"
+    }
+  ],
+  "releaseStrategy": "Maintenance window; gate all writes, migrate, deploy new Booking, validate, then release Frontend and reopen traffic. Keep writes closed if rollback is required."
+}

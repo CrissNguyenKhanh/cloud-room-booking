@@ -65,6 +65,7 @@ export class OperationsService {
       STAY_NOT_FOUND: [404, 'STAY_NOT_FOUND', 'Không tìm thấy kỳ lưu trú'],
       STAY_NOT_CHECKED_IN: [409, 'STAY_NOT_CHECKED_IN', 'Kỳ lưu trú không ở trạng thái CHECKED_IN'],
       SAME_ROOM: [400, 'SAME_ROOM', 'Phòng đích phải khác phòng hiện tại'],
+      ROOM_CATEGORY_CHANGE_REQUIRES_APPROVAL: [409, 'ROOM_CATEGORY_CHANGE_REQUIRES_APPROVAL', 'Booking có ưu đãi chỉ được chuyển sang phòng cùng hạng; đổi hạng cần chính sách được phê duyệt'],
       ROOM_NOT_FOUND: [404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng đích'],
       ROOM_UNAVAILABLE: [409, 'ROOM_UNAVAILABLE', 'Phòng đích không sẵn sàng hoặc bị trùng lịch'],
     };

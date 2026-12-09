@@ -1,0 +1,58 @@
+{
+  "date": "2026-12-09",
+  "target": "isolated-loopback:55435",
+  "results": [
+    {
+      "name": "QA roles are local and runtime has no admin privileges",
+      "status": "PASS"
+    },
+    {
+      "name": "Baseline migrations 001–008 match main byte for byte",
+      "status": "PASS"
+    },
+    {
+      "name": "Fresh DB applies 001–017 and owner grants runtime trigger privileges",
+      "status": "PASS"
+    },
+    {
+      "name": "Rerun skips migrations; dry-run makes no changes",
+      "status": "PASS"
+    },
+    {
+      "name": "Upgrade baseline data, legacy 003_reviews ledger and rollback are preserved",
+      "status": "PASS"
+    },
+    {
+      "name": "Runtime rejects arbitrary room_id UPDATE even with no GUC (NULL guard)",
+      "status": "PASS"
+    },
+    {
+      "name": "Voucher booking Room Transfer N11 succeeds through Operations and retains all pricing",
+      "status": "PASS"
+    },
+    {
+      "name": "Discounted transfer to another category is conservatively blocked",
+      "status": "PASS"
+    },
+    {
+      "name": "Runtime payment success awards points once with concurrent updates",
+      "status": "PASS"
+    },
+    {
+      "name": "Runtime invoice and full refund create one adjustment and reverse loyalty",
+      "status": "PASS"
+    },
+    {
+      "name": "Duplicate refund is rejected and its transaction rolls back",
+      "status": "PASS"
+    },
+    {
+      "name": "Deferred refund constraint rolls back refund and loyalty reversal at COMMIT",
+      "status": "PASS"
+    },
+    {
+      "name": "Create independent Identity and Notification schemas with least privilege runtime",
+      "status": "PASS"
+    }
+  ]
+}

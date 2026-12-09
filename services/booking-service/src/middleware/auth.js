@@ -26,6 +26,7 @@ export function authMiddleware(config, identityClient = null) {
       let resolvedRole = role;
       let resolvedStatus = claims.status;
       let resolvedSessionVersion = tokenSessionVersion;
+      let verifiedIdentity = null;
 
       if (identityClient?.assertActive && (config.nodeEnv !== 'test' || config.enforceLiveSession)) {
         const live = await identityClient.assertActive(
@@ -36,8 +37,18 @@ export function authMiddleware(config, identityClient = null) {
         if (live?.role) resolvedRole = normalizeRole(live.role) ?? resolvedRole;
         if (live?.status) resolvedStatus = live.status;
         if (live?.session_version !== undefined) resolvedSessionVersion = Number(live.session_version);
+        verifiedIdentity = live
+          ? {
+              ...live,
+              id: live.id ?? claims.sub,
+              role: resolvedRole,
+              status: resolvedStatus,
+              session_version: resolvedSessionVersion,
+            }
+          : null;
       }
 
+      req.verifiedIdentity = verifiedIdentity;
       req.user = {
         id: claims.sub,
         role: resolvedRole,

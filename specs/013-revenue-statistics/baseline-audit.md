@@ -1,0 +1,10 @@
+# Audit đích Milestone 013
+
+- Backend `54eda71db94b2a10f8cc5a87eda839e08470503d`, frontend `ebce70d0907b4511a4d1a550a3ca5f042b46723a`, runtime `6c60821596629577e68073cace1a23b9c2ef1e83`. Run 47770577467, 99/99. BE 175, FE 217/217 và production build là baseline đã xác minh.
+- Constitution 0.1.1 và roadmap đã được đối chiếu với `docs/team/HIEN-COMMERCE-HANDOFF.md`, `docs/contracts/{MODULE-BOUNDARIES,ROLE-PERMISSION-MATRIX,API-CONVENTIONS}.md` tại Platform ref `ad547e6`. Handoff đặt /reports, boundaries đặt /manager, reports.read có MANAGER/ADMIN. Shared permission middleware chưa có trong baseline 012.
+- `001_create_booking_schema.sql` giữ bookings.created_at. `002_hotel_booking.sql` dùng total_price bigint. `003_payments.sql` ràng buộc MOCK/VND và paid_at khác NULL khi SUCCEEDED. BookingRepository ghi paid_at lúc thành công; hủy booking hoặc hoàn tiền không chuyển trạng thái payment thành công.
+- `012_refunds.sql` giữ một refund trên payment gốc, amount/currency/provider/status bằng khóa ngoại trong schema; refunds.js tạo refund từ payment đã khóa. Invoice/adjustment trong `013_invoices.sql` và invoices.js dựa trên sự kiện đã ghi. Loyalty dùng đơn vị điểm.
+- `007_service_orders.sql`, `008_service_order_management.sql` và service-order-management-repository.js giữ total_amount, COMPLETED là trạng thái kết thúc và status_changed_at cùng timestamp transition. booking-billing.js coi phí COMPLETED là service amount chưa thu. paid_amount trong billing là gross trừ refund. Chưa có settlement dịch vụ.
+- `014_vouchers_promotions.sql` và promotion-pricing.js giữ snapshot giá bất biến. Price gốc, giảm và giá chốt là số nguyên VND. Payment lấy giá cuối đã chốt. Booking trước khi có snapshot giữ tiền đã chốt và giảm 0.
+- FE AdminLayout/ProtectedRoute và AdminDashboardPage phục vụ Platform. Tổng giá booking theo trang có cảnh báo giới hạn. Commerce hiện dùng MainLayout và tài khoản/navigate theo quyền. Dashboard và báo cáo tổng hợp ở baseline đều MISSING.
+- Harness 012 chạy PostgreSQL 17 và migrations 001–014, ba service, Chromium bản production từ FE SHA; giữ fixture 013 độc lập, dùng đối chứng truy vấn riêng và chạy lại toàn bộ 99 case.
