@@ -1,0 +1,514 @@
+{
+  "date": "2026-12-09T13:43:20.163Z",
+  "source": {
+    "backend": "7a3db78679352c36f170abb36f2be4b063a5ecd4",
+    "frontend": "5a446b3828cce5f6dedcda8ecf8a0bfd0c654757"
+  },
+  "integration": {
+    "backend": "cf411a3a938600d1658f3a5a14e9ad0b00c66c8e",
+    "frontend": "94eb0310d1575715b2094c8ab09e3c45934fa2d9"
+  },
+  "localReleaseMerges": {
+    "backend": "5a7b3dfe16d032bd3eade8a47e4c8642d5a2c133",
+    "frontend": "22424776385d6eec5df97731ecfb4c946dc43a6c"
+  },
+  "backend": {
+    "PASS": 267,
+    "FAIL": 0,
+    "SKIP": 5,
+    "BLOCKED": 0,
+    "identity": 39,
+    "booking": 173,
+    "notification": 55,
+    "postgresOptInRerun": 5
+  },
+  "frontend": {
+    "fullSuitePassed": 343,
+    "fullSuiteFailed": 0,
+    "affectedAfterFix": {
+      "files": 3,
+      "PASS": 30,
+      "FAIL": 0
+    },
+    "note": "343-test full run started before the new reschedule test; the 30-test focused rerun includes that additional regression. Counts are separate runs, not 373 distinct tests."
+  },
+  "browser": {
+    "status": "PASS",
+    "scope": "Real localhost APIs; ordinary Playwright with installed Chrome; EN 1440x900 and VI 390x844 route matrix",
+    "routeChecks": 78,
+    "workflowChecks": 27,
+    "counts": {
+      "PASS": 105,
+      "FAIL": 0,
+      "SKIP": 2,
+      "BLOCKED": 0
+    },
+    "checks": [
+      {
+        "name": "GUEST en desktop /",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST en desktop /rooms",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST en desktop /compare",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST en desktop /rooms/e2e21327-50f2-44f8-9531-550252afe3cb",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST en desktop /services",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST en desktop /promotions",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST en desktop /help",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST vi mobile /",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST vi mobile /rooms",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST vi mobile /compare",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST vi mobile /rooms/e2e21327-50f2-44f8-9531-550252afe3cb",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST vi mobile /services",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST vi mobile /promotions",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST vi mobile /help",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER en desktop /bookings",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER en desktop /bookings/4281e891-5b93-4f77-8082-7de42105ab3b",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER en desktop /membership",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER en desktop /services/orders",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER en desktop /invoices",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER en desktop /account/support",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER en desktop /notifications",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER vi mobile /bookings",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER vi mobile /bookings/4281e891-5b93-4f77-8082-7de42105ab3b",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER vi mobile /membership",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER vi mobile /services/orders",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER vi mobile /invoices",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER vi mobile /account/support",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER vi mobile /notifications",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN en desktop /admin",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN en desktop /admin/users",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN en desktop /admin/staff",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN en desktop /admin/roles",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN en desktop /admin/settings",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN en desktop /admin/audit-logs",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN en desktop /admin/support",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN en desktop /notifications",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN vi mobile /admin",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN vi mobile /admin/users",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN vi mobile /admin/staff",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN vi mobile /admin/roles",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN vi mobile /admin/settings",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN vi mobile /admin/audit-logs",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN vi mobile /admin/support",
+        "status": "PASS"
+      },
+      {
+        "name": "ADMIN vi mobile /notifications",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER en desktop /operations",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER en desktop /admin/rooms",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER en desktop /reports/revenue",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER en desktop /promotions/manage",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER en desktop /services/admin",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER en desktop /payments/refunds",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER en desktop /invoices/staff",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER en desktop /membership/manage",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER vi mobile /operations",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER vi mobile /admin/rooms",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER vi mobile /reports/revenue",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER vi mobile /promotions/manage",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER vi mobile /services/admin",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER vi mobile /payments/refunds",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER vi mobile /invoices/staff",
+        "status": "PASS"
+      },
+      {
+        "name": "MANAGER vi mobile /membership/manage",
+        "status": "PASS"
+      },
+      {
+        "name": "RECEPTIONIST en desktop /operations",
+        "status": "PASS"
+      },
+      {
+        "name": "RECEPTIONIST en desktop /operations/front-desk",
+        "status": "PASS"
+      },
+      {
+        "name": "RECEPTIONIST en desktop /operations/stays",
+        "status": "PASS"
+      },
+      {
+        "name": "RECEPTIONIST en desktop /operations/rooms",
+        "status": "PASS"
+      },
+      {
+        "name": "RECEPTIONIST en desktop /services/manage",
+        "status": "PASS"
+      },
+      {
+        "name": "RECEPTIONIST vi mobile /operations",
+        "status": "PASS"
+      },
+      {
+        "name": "RECEPTIONIST vi mobile /operations/front-desk",
+        "status": "PASS"
+      },
+      {
+        "name": "RECEPTIONIST vi mobile /operations/stays",
+        "status": "PASS"
+      },
+      {
+        "name": "RECEPTIONIST vi mobile /operations/rooms",
+        "status": "PASS"
+      },
+      {
+        "name": "RECEPTIONIST vi mobile /services/manage",
+        "status": "PASS"
+      },
+      {
+        "name": "HOUSEKEEPING en desktop /operations",
+        "status": "PASS"
+      },
+      {
+        "name": "HOUSEKEEPING en desktop /operations/housekeeping",
+        "status": "PASS"
+      },
+      {
+        "name": "HOUSEKEEPING vi mobile /operations",
+        "status": "PASS"
+      },
+      {
+        "name": "HOUSEKEEPING vi mobile /operations/housekeeping",
+        "status": "PASS"
+      },
+      {
+        "name": "SUPPORT en desktop /support",
+        "status": "PASS"
+      },
+      {
+        "name": "SUPPORT en desktop /notifications",
+        "status": "PASS"
+      },
+      {
+        "name": "SUPPORT vi mobile /support",
+        "status": "PASS"
+      },
+      {
+        "name": "SUPPORT vi mobile /notifications",
+        "status": "PASS"
+      },
+      {
+        "name": "Compare limit toast follows English locale",
+        "status": "PASS",
+        "observation": ""
+      },
+      {
+        "name": "Checkout Wizard heading follows English locale",
+        "status": "PASS",
+        "observation": "Book your stay"
+      },
+      {
+        "name": "Three-step checkout and booking result (real API)",
+        "status": "PASS"
+      },
+      {
+        "name": "Overlapping unpaid reschedule via UI",
+        "status": "PASS"
+      },
+      {
+        "name": "MOCK payment through UI",
+        "status": "PASS"
+      },
+      {
+        "name": "Paid reschedule rejects changed night count in UI",
+        "status": "PASS"
+      },
+      {
+        "name": "Voucher quote applied via UI",
+        "status": "PASS"
+      },
+      {
+        "name": "Discounted booking created through UI",
+        "status": "PASS"
+      },
+      {
+        "name": "Discount lock explained and reschedule hidden in UI",
+        "status": "PASS"
+      },
+      {
+        "name": "Discount lock enforced by real API",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER denied /admin/users",
+        "status": "PASS"
+      },
+      {
+        "name": "CUSTOMER denied /operations",
+        "status": "PASS"
+      },
+      {
+        "name": "HOUSEKEEPING denied /reports/revenue",
+        "status": "PASS"
+      },
+      {
+        "name": "GUEST denied /checkout/e2e21327-50f2-44f8-9531-550252afe3cb",
+        "status": "PASS"
+      },
+      {
+        "name": "Cross-customer booking IDOR reveals no booking",
+        "status": "PASS"
+      },
+      {
+        "name": "Revoked session redirects protected browser to login",
+        "status": "PASS"
+      },
+      {
+        "name": "Room type and price filters update real search results",
+        "status": "PASS"
+      },
+      {
+        "name": "Compare tray caps at three rooms",
+        "status": "PASS"
+      },
+      {
+        "name": "Comparison page renders selected rooms",
+        "status": "PASS"
+      },
+      {
+        "name": "Receptionist checks in paid booking through UI",
+        "status": "PASS"
+      },
+      {
+        "name": "Customer orders a service through review and confirmation UI",
+        "status": "PASS"
+      },
+      {
+        "name": "Receptionist completes service order transitions through UI",
+        "status": "PASS"
+      },
+      {
+        "name": "Receptionist transfers the active stay through UI",
+        "status": "PASS"
+      },
+      {
+        "name": "Receptionist checks out the stay and generates housekeeping work through UI",
+        "status": "PASS"
+      },
+      {
+        "name": "Customer creates live conversation through browser",
+        "status": "PASS"
+      },
+      {
+        "name": "Support claims and replies through browser",
+        "status": "PASS"
+      },
+      {
+        "name": "Customer receives support reply in open live chat",
+        "status": "PASS"
+      }
+    ],
+    "skipped": [
+      "Inverse locale/viewport combinations across every route (EN mobile and VI desktop)",
+      "Real Cloudinary upload/replacement (credentials not exercised)"
+    ],
+    "historicalFailures": "Raw discovery/harness logs retained. Product regressions in EN and overlapping reschedule were fixed and rerun. One Notification 500 was a QA PostgreSQL ETIMEDOUT during Docker interruption; final affected route matrix has zero 500. Early route snapshots/harness selectors and wrong restored local ports were corrected; no production API was contacted."
+  },
+  "api": {
+    "PASS": 7,
+    "FAIL": 0,
+    "SKIP": 0,
+    "BLOCKED": 0
+  },
+  "postgres": {
+    "freshUpgrade": {
+      "status": "PASS",
+      "migrationsCount": 17,
+      "freshOwners": 22,
+      "bookingAppNonSuperuserVerified": true,
+      "upgradePreservedBaseline": true,
+      "rollbackVerified": true,
+      "thachAmenitiesAndSimilarAndRescheduleVerified": true,
+      "crossModuleDiscountRescheduleLockedVerified": true,
+      "crossModuleDiscountRoomTransferPreservedVerified": true
+    },
+    "oldSchema": {
+      "status": "PASS",
+      "mixedOwners": [
+        "neondb_owner",
+        "postgres"
+      ],
+      "runtimeCannotCreate": true,
+      "runtimeNotOwnerMember": true,
+      "oldMainCreateReadAfterNewReschedule": true,
+      "freshUpgradeColumnsIdentical": true
+    }
+  },
+  "restrictions": {
+    "pushed": false,
+    "deployed": false,
+    "accessedNeonProduction": false,
+    "productionSql": false
+  },
+  "evidenceRoot": "D:\\rms\\cloudstay-thach-work",
+  "screenshots": "D:/aecloud/MiroCloudFE/output/playwright/thach"
+}
