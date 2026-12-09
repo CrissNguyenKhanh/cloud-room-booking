@@ -9,7 +9,7 @@ Checkpoint local, 2026-12-09. **HIEN NOT READY FOR RELEASE** cho tới khi hoàn
 | Backend | `integration/hien-commerce` | `20cba2499b0f2704f3cd2a0a3ae591d96066ff3c` | `ba77a1e324cad618c20064847074085518ffcd8e` |
 | Frontend | `integration/hien-commerce` | `c6768be4be6d46dd2236c297960ac4f3a2d4bd89` | `5ea463084ed0548664aa61ca60da4cfd30587769` |
 
-Hai source đã được fetch/xác minh. Tiếp tục hai merge có sẵn của Antigravity, không tạo lại branch và không nhập integration-candidate/Thạch. Tại checkpoint này, working files đã giải quyết conflict; index đang chờ stage và merge commit local. SHA cuối sẽ được ghi ở checkpoint tiếp theo.
+Hai source đã được fetch/xác minh. Tiếp tục hai merge có sẵn của Antigravity, không tạo lại branch và không nhập integration-candidate/Thạch. Hai merge đã commit local, không còn unmerged index/MERGE_HEAD. BE merge `d62524f3ac66a7afd289aea710aad4629a162025`; FE merge `b53eb0040f5d3a212f7fd77f1e1c26fa2db24bae`. Code checkpoint sau QA: BE `499919ec03323dc7aea3eb6eec653ef754ab245c`, FE `058c766f8f876d3624d6d95913a09a980eaced00`. Các commit tiếp theo chỉ lưu hồ sơ bàn giao.
 
 ## Antigravity đã làm trước bàn giao
 
@@ -26,7 +26,7 @@ Hai source đã được fetch/xác minh. Tiếp tục hai merge có sẵn của
 - Chặn tạo/tiếp nhận/xử lý dịch vụ sau early checkout bằng kiểm tra stay trong transaction khóa booking. Replay idempotency cũ vẫn trả đơn cũ.
 - Bổ sung migration runner exact host allowlist, owner/database/TLS/override guards, prerequisite/ledger, advisory lock/timeout, DDL + grants + verification + ledger trong một transaction. Có kiểm tra function EXECUTE, relation/trigger/constraint/sequence và số hàng baseline; bảo toàn legacy `003_reviews.sql`.
 - Customer Commerce vào AccountLayout; staff Commerce dùng DashboardLayout và navigation theo quyền. Giữ Operations/Admin/Support routes, LogoutResetWatcher, auth guards, N15 stay requests.
-- Bổ sung VI/EN cho 683 thông điệp không rỗng (635 thông điệp nguồn cùng pagination, payment status, API errors, action labels) và các formatter; đã kiểm tra parity/interpolation đệ quy. Nhãn/status/CSV/revenue phải đọc ngôn ngữ tại thời điểm hiển thị, không đóng băng khi import module.
+- Bổ sung VI/EN cho 684 thông điệp không rỗng (635 thông điệp nguồn cùng pagination, payment status, API errors, action labels) và các formatter; đã kiểm tra parity/interpolation đệ quy. Nhãn/status/CSV/revenue phải đọc ngôn ngữ tại thời điểm hiển thị, không đóng băng khi import module.
 - Tạo Docker QA riêng và các harness DB/API/baseline compatibility. Không dùng mock API để che lỗi dữ liệu live.
 
 ## Conflict và file quan trọng
@@ -64,8 +64,8 @@ Baseline 001–008 được so với baseline Git, không sửa nội dung. Ch�
 | PostgreSQL QA | 13 nhóm PASS, gồm fresh/upgrade/legacy/rerun/runtime grants/trigger/transfer/payment/refund/rollback COMMIT |
 | API E2E live Docker | 20 nhóm PASS; 7 role, IDOR, concurrency, revocation, Commerce + Operations + support/livechat REST |
 | Baseline binary trên schema17 | Search/booking/payment/ops cũ hoạt động; discounted transfer cũ HTTP500 và rollback, nên cần maintenance window |
-| FE full Vitest gần nhất | 286 PASS / 1 FAIL / 287 test trên vmThreads; baseline Google test không redefine được `window.location` trong jsdom. Không xóa/bỏ qua test, không phát triển Google Login |
-| FE full Vitest chạy lại default pool | Lệnh yêu cầu quyền đã bị người dùng từ chối. Không chạy vòng qua bằng công cụ khác; gate chưa chốt PASS |
+| FE full Vitest cuối | 287/287 PASS, 0 FAIL, 59/59 file, fork pool1 worker; giữ toàn bộ baseline Google test |
+| FE rerun authorization | Lượt đầu bị từ chối quyền; Leader sau đó yêu cầu tiếp tục tự chấp nhận trong phạm vi local. Đã rerun thành công; không còn blocker quyền thực thi local |
 | Vite build | PASS trên source cuối, heap512MB; heap192MB trước đó OOM. Còn warning bundle chính >500KB, không có lỗi biên dịch |
 | Browser live local | Đã chạy Customer login/catalog VI→EN/voucher/booking/MOCK payment/mobile390; Receptionist check-in; Customer đặt2 suất dịch vụ; Receptionist nhận/bắt đầu/hoàn tất; billing140000; voucher transfer giữ room snapshot90000; checkout; Manager issue invoice90000 và mở revenue |
 | Browser route matrix | 64 kiểm tra route/access PASS, đủ7 vai trò, 0 pageerror trong3 batch đã hoàn tất. Không đồng nhất route smoke với việc bấm mọi form |
@@ -73,7 +73,7 @@ Baseline 001–008 được so với baseline Git, không sửa nội dung. Ch�
 | Browser flow DB reconciliation | PASS dưới booking_app: CHECKED_OUT đúng phòng đích, voucher/promotion/snapshot90000 giữ nguyên; completed service50000, invoice90000, earn9 điểm duy nhất |
 | Cloud E2E | Chưa chạy; khoảng thiếu Nam Stage3.4–5/ADMIN vẫn còn |
 
-Machine-readable evidence: `HIEN-DATABASE-QA-RESULTS.json`, `HIEN-API-QA-RESULTS.json`, `HIEN-POSTGRES-HARNESS-RESULTS.json`, `HIEN-BASELINE-COMPATIBILITY.json`, `HIEN-BROWSER-QA-RESULTS.json`, `HIEN-REALTIME-QA-RESULTS.json`. Browser screenshots ở FE `output/playwright/` chỉ local. Không coi lịch sử specs/final-review cũ hoặc workflow `commerce-runtime-verification` pin SHA/migration cũ là kết quả merged integration.
+Machine-readable evidence: `HIEN-DATABASE-QA-RESULTS.json`, `HIEN-API-QA-RESULTS.json`, `HIEN-POSTGRES-HARNESS-RESULTS.json`, `HIEN-BASELINE-COMPATIBILITY.json`, `HIEN-BROWSER-QA-RESULTS.json`, `HIEN-REALTIME-QA-RESULTS.json`, `HIEN-LOCAL-VALIDATION-SUMMARY.json`. Browser screenshots ở FE `output/playwright/` chỉ local. Không coi lịch sử specs/final-review cũ hoặc workflow `commerce-runtime-verification` pin SHA/migration cũ là kết quả merged integration.
 
 ## Môi trường và lệnh tái hiện
 
@@ -82,14 +82,14 @@ Machine-readable evidence: `HIEN-DATABASE-QA-RESULTS.json`, `HIEN-API-QA-RESULTS
 - Private synthetic config ngoài Git: `D:/rms/cloudstay-work/qa-config.json`, `qa-runtime.env`, fixtures và browser-private code/log. Không in hoặc commit các tệp đó.
 - BE: `npm --prefix services/<service> run check`; `npm --prefix services/<service> test` cho cả3 service. Windows QA dùng Node heap192MB và test concurrency1.
 - DB/API: `node scripts/commerce-integration/local-qa.mjs`, `postgres-harnesses.mjs`, `api-qa.mjs`, `realtime-qa.mjs`, `baseline-qa.mjs`. Các lệnh có guard chỉ instance QA; không reset DB khi chạy lại.
-- FE: `npm run test:run -- --maxWorkers=1 --testTimeout=15000` (cần quyền chạy lại); `npm run build` với Node heap512MB. Vite dùng `VITE_USE_MOCK_API=false`, 3 API URL loopback QA và image host allowlist.
+- FE: `npm run test:run -- --pool=forks --maxWorkers=1 --testTimeout=15000 --hookTimeout=15000` (đã PASS); `npm run build` với Node heap512MB. Vite dùng `VITE_USE_MOCK_API=false`, 3 API URL loopback QA và image host allowlist.
 - ENV Commerce mới: `SERVICE_CATALOG_IMAGE_HOSTS` (BE), `VITE_SERVICE_CATALOG_IMAGE_HOSTS` (FE); `PAYMENT_MOCK_DEMO_ENABLED=false` ở production. Không cấu hình lab/demo fixtures trên production.
 - Migration CLI dùng `CLOUDSTAY_OWNER_DATABASE_URL`, mặc định `--dry-run`; `--apply` cần `CONFIRM_CLOUDSTAY_DB_HOST` khớp tuyệt đối. Không đặt owner URL vào runtime service.
 
 ## Release / blocker / next step
 
-1. Browser matrix, production build, syntax và QA local đã hoàn tất theo bằng chứng trên. Tạo merge commit local hai repo, kiểm tra parents/conflict marker/staged scope và ghi SHA tại checkpoint cuối.
-2. FE regression còn gate chưa PASS: rerun full suite default fork pool khi được phép; điều tra lỗi Google test chỉ ở test harness, không phát triển tính năng Google đã hoãn. Không suy diễn PASS từ build hoặc Browser.
+1. Local integration/QA đã hoàn tất; merge parents đúng nguồn, không còn conflict. Xem SHA code checkpoint ở trên và `HIEN-LOCAL-VALIDATION-SUMMARY.json`. Main/origin-main giữ nguyên baseline; chỉ còn các untracked được bảo toàn của Antigravity.
+2. Full FE regression đã PASS bằng fork pool. Lỗi window.location của lượt vmThreads trước đó là khác biệt test harness; không sửa test Google, không skip test và không phát triển Google Login. Đã khôi phục nhãn VI action để giữ hành vi baseline và bổ sung lỗi refund còn thiếu.
 3. Đối chiếu Cloud E2E Stage3.4–5 và ADMIN khi có ủy quyền kiểm thử môi trường đó. Không thực hiện write production trong phiên này.
 4. Production không tương thích rolling-migrate trước cho discounted transfer. Dùng maintenance window: đóng write, owner migration, BE mới, FE mới, smoke, rồi mở write. Chi tiết backup/rollback/fix-forward trong [HIEN-RELEASE-RUNBOOK.md](HIEN-RELEASE-RUNBOOK.md).
 5. Direct Neon hostname do Leader suy ra, cần đối chiếu Neon Console trước khi dùng. Hai host chính xác đã allowlist; mọi endpoint Miro và host khác bị chặn. Chưa có thao tác production nào được phép ở checkpoint này.
