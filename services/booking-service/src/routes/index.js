@@ -74,6 +74,11 @@ export function createRoutes({
   router.get('/api/v1/services', asyncHandler(serviceCatalogController.list));
 
   // ----- Booking, Payment, Review, Stay Requests, Membership, Commerce (khách đã đăng nhập) -----
+  router.get('/api/v1/me/wishlist', auth, requirePermission(PERMISSIONS.ROOMS_READ), asyncHandler(controller.myWishlist));
+  router.post('/api/v1/me/wishlist', auth, requirePermission(PERMISSIONS.ROOMS_READ), asyncHandler(controller.addToWishlist));
+  router.delete('/api/v1/me/wishlist/:roomId', auth, requirePermission(PERMISSIONS.ROOMS_READ), asyncHandler(controller.removeFromWishlist));
+  router.get('/api/v1/me/recently-viewed', auth, requirePermission(PERMISSIONS.ROOMS_READ), asyncHandler(controller.myRecentlyViewed));
+  router.post('/api/v1/me/recently-viewed', auth, requirePermission(PERMISSIONS.ROOMS_READ), asyncHandler(controller.recordRecentlyViewed));
   router.post('/api/v1/bookings', auth, requirePermission(PERMISSIONS.BOOKINGS_CREATE), asyncHandler(controller.createBooking));
   router.get('/api/v1/bookings/me', ...ownBookingsPerm, asyncHandler(controller.myBookings));
   router.post('/api/v1/bookings/:bookingId/stay-requests', ...ownBookingsPerm, asyncHandler(controller.createStayRequest));
