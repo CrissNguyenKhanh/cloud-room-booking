@@ -1,6 +1,32 @@
 -- TEMPORARY_MIGRATION_VERSION: coordinate with Platform, Booking and Operations.
-ALTER TABLE booking.payments ADD CONSTRAINT payments_refund_snapshot_unique
-  UNIQUE (id, amount, currency, provider, status);
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'booking.payments'::regclass
+      AND conname = 'payments_refund_snapshot_unique'
+  ) THEN
+    ALTER TABLE booking.payments
+      ADD CONSTRAINT payments_refund_snapshot_unique
+      UNIQUE (id, amount, currency, provider, status);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_constraint
+    WHERE conrelid = 'booking.payments'::regclass
+      AND conname = 'payments_refund_snapshot_unique'
+      AND contype = 'u'
+      AND convalidated
+      AND NOT condeferrable
+      AND pg_get_constraintdef(oid) =
+        'UNIQUE (id, amount, currency, provider, status)'
+  ) THEN
+    RAISE EXCEPTION 'Unexpected payment snapshot constraint';
+  END IF;
+END
+$$;
 
 CREATE TABLE booking.refunds (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

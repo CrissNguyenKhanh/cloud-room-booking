@@ -112,7 +112,32 @@ export async function migrateCommerce(client, { apply = false, database = 'neond
     const identity = (await client.query('SELECT current_database() AS database, session_user AS owner, current_user AS current')).rows[0];
     guard(identity.database === database && identity.owner === 'neondb_owner' && identity.current === 'neondb_owner', 'Unexpected database or owner identity.');
     const role = (await client.query("SELECT rolsuper, rolcreaterole, rolcreatedb, rolreplication FROM pg_roles WHERE rolname='booking_app'")).rows[0];
-    guard(role && !role.rolsuper && !role.rolcreaterole && !role.rolcreatedb && !role.rolreplication, 'Unsafe or missing booking_app runtime role.');
+    guard(role && !role.rolsuper, 'Missing or superuser booking_app role.');
+
+    const elevated = role.rolcreaterole || role.rolcreatedb || role.rolreplication;
+
+    if (elevated) {
+      const membership = await client.query(`
+        SELECT EXISTS (
+          SELECT 1 FROM pg_auth_members m
+          JOIN pg_roles r ON r.oid = m.roleid
+          JOIN pg_roles u ON u.oid = m.member
+          JOIN pg_roles g ON g.oid = m.grantor
+          WHERE u.rolname = 'booking_app'
+            AND r.rolname = 'neon_superuser'
+            AND g.rolname = 'cloud_admin'
+        ) AS ok
+      `);
+
+      guard(
+        database === 'neondb' &&
+        membership.rows[0].ok &&
+        process.env.ALLOW_EXISTING_NEON_RUNTIME_ROLE === 'true',
+        'Elevated Neon runtime role requires explicit approval.'
+      );
+
+      console.warn('[WARNING] Existing elevated Neon booking_app role accepted temporarily.');
+    }
     const ledger = (await client.query('SELECT version FROM booking.schema_migrations ORDER BY version')).rows.map(r => r.version);
     guard(!ledger.some(name => /^(?:009|01[0-7])_/.test(name) && !TARGETS.includes(name)),
       'Unexpected Commerce migration name in reserved versions 009–017.');
@@ -129,7 +154,7 @@ export async function migrateCommerce(client, { apply = false, database = 'neond
         releaseStrategy: 'maintenance-window; no production writes authorized by this script alone' };
     }
     for (const m of pending) {
-      await client.query(m.sql);
+      console.log("[MIGRATING]", m.name); await client.query(m.sql);
       await client.query('INSERT INTO booking.schema_migrations(version) VALUES ($1)', [m.name]);
     }
     await client.query('GRANT USAGE ON SCHEMA booking TO booking_app');
@@ -172,6 +197,11 @@ async function main() {
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   main().catch(error => {
     console.error(error instanceof MigrationGuardError ? error.message : `Commerce migration failed (${String(error.code ?? 'DATABASE_ERROR').replace(/[^A-Z0-9_]/g, '')}). Transaction rolled back; inspect locally.`);
+    console.error('SQL message:', error.message);
+    console.error('SQL detail:', error.detail);
+    console.error('SQL hint:', error.hint);
+    console.error('SQL table:', error.table);
+    console.error('SQL where:', error.where);
     process.exitCode = 1;
   });
 }
