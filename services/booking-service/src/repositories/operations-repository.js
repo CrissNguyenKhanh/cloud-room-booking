@@ -242,15 +242,19 @@ export class OperationsRepository {
     try {
       return await this.transaction(async (db) => {
         const { rows } = await db.query(`SELECT s.*, b.id AS booking_id, b.guests, b.room_id AS booking_room_id,
-          b.check_in_date, b.check_out_date
+          b.check_in_date, b.check_out_date, b.promotion_id, r.room_type AS source_room_type
           FROM booking.stays s JOIN booking.bookings b ON b.id = s.booking_id
+          JOIN booking.rooms r ON r.id = s.room_id
           WHERE s.id = $1 FOR UPDATE OF s, b`, [stayId]);
         const stay = rows[0];
         if (!stay) return { outcome: 'STAY_NOT_FOUND' };
         if (stay.status !== 'CHECKED_IN') return { outcome: 'STAY_NOT_CHECKED_IN' };
         if (stay.room_id === targetRoomId) return { outcome: 'SAME_ROOM' };
-        const { rows: rooms } = await db.query(`SELECT id, active, capacity FROM booking.rooms WHERE id = $1 FOR UPDATE`, [targetRoomId]);
+        const { rows: rooms } = await db.query(`SELECT id, active, capacity, room_type FROM booking.rooms WHERE id = $1 FOR UPDATE`, [targetRoomId]);
         if (!rooms[0]) return { outcome: 'ROOM_NOT_FOUND' };
+        if (stay.promotion_id && stay.source_room_type !== rooms[0].room_type) {
+          return { outcome: 'ROOM_CATEGORY_CHANGE_REQUIRES_APPROVAL' };
+        }
         if (!rooms[0].active || rooms[0].capacity < stay.guests) return { outcome: 'ROOM_UNAVAILABLE' };
         const readiness = await this.getRoomOperationReadiness(db, targetRoomId);
         if (readiness?.maintenance_status === 'IN_PROGRESS' || !['CLEAN', 'INSPECTED'].includes(readiness?.housekeeping_status)) {
@@ -271,7 +275,11 @@ export class OperationsRepository {
           ) AS blocked`, [targetRoomId, stay.check_in_date, stay.check_out_date]);
           if (blocked[0]?.blocked) return { outcome: 'ROOM_UNAVAILABLE' };
         }
+        await db.query(`SELECT set_config('cloudstay.room_transfer_booking', $1, true),
+          set_config('cloudstay.room_transfer_target', $2, true)`, [stay.booking_id, targetRoomId]);
         await db.query(`UPDATE booking.bookings SET room_id = $2, updated_at = now() WHERE id = $1`, [stay.booking_id, targetRoomId]);
+        await db.query(`SELECT set_config('cloudstay.room_transfer_booking', '', true),
+          set_config('cloudstay.room_transfer_target', '', true)`);
         const { rows: updated } = await db.query(`UPDATE booking.stays SET room_id = $2,
           notes = CASE WHEN COALESCE($3, '') = '' THEN notes ELSE concat_ws(E'\\n', NULLIF(notes, ''), 'Chuyển phòng: ' || $3) END,
           updated_at = now() WHERE id = $1 RETURNING *`, [stayId, targetRoomId, reason ?? '']);

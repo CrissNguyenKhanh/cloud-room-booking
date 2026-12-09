@@ -1,0 +1,506 @@
+{
+  "date": "2026-12-09",
+  "status": "PASS",
+  "scope": "Local Browser on real API/Docker only; no Cloud claim",
+  "routeMatrix": {
+    "checks": 64,
+    "roles": 7,
+    "pageErrors": 0,
+    "results": [
+      {
+        "role": "GUEST",
+        "path": "/services",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Dịch vụ khách sạn"
+      },
+      {
+        "role": "GUEST",
+        "path": "/promotions",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Ưu đãi phòng"
+      },
+      {
+        "role": "GUEST",
+        "path": "/rooms",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Phòng trống tại CloudStay"
+      },
+      {
+        "role": "GUEST",
+        "path": "/help",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Trung tâm Trợ giúp & Câu hỏi thường gặp"
+      },
+      {
+        "role": "GUEST",
+        "path": "/membership",
+        "status": "PASS",
+        "access": "LOGIN_REQUIRED"
+      },
+      {
+        "role": "SUPPORT",
+        "path": "/support",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Cổng Hỗ trợ Khách hàng"
+      },
+      {
+        "role": "SUPPORT",
+        "path": "/account",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Tài khoản cá nhân"
+      },
+      {
+        "role": "SUPPORT",
+        "path": "/services/manage",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "SUPPORT",
+        "path": "/services/admin",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "SUPPORT",
+        "path": "/membership/manage",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "SUPPORT",
+        "path": "/reports/revenue",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "SUPPORT",
+        "path": "/admin",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "HOUSEKEEPING",
+        "path": "/operations/housekeeping",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Nhiệm vụ dọn phòng"
+      },
+      {
+        "role": "HOUSEKEEPING",
+        "path": "/operations/rooms",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Sơ đồ phòng"
+      },
+      {
+        "role": "HOUSEKEEPING",
+        "path": "/account",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Tài khoản cá nhân"
+      },
+      {
+        "role": "HOUSEKEEPING",
+        "path": "/services/manage",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "HOUSEKEEPING",
+        "path": "/promotions/manage",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "HOUSEKEEPING",
+        "path": "/reports/revenue",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "HOUSEKEEPING",
+        "path": "/admin",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "ADMIN",
+        "path": "/admin",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Tổng quan hệ thống"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/admin/users",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản lý tài khoản"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/admin/staff",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản lý nhân sự khách sạn"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/admin/roles",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Vai trò & Ma trận phân quyền"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/admin/audit-logs",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Nhật ký kiểm toán hệ thống"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/admin/settings",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Cài đặt hệ thống"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/admin/faq",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản lý FAQ & Nội dung Website"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/admin/bookings",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản lý booking"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/services/admin",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản trị danh mục dịch vụ"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/services/manage",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản lý đơn dịch vụ"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/membership/manage",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản lý thành viên"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/promotions/manage",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản lý ưu đãi"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/payments/refunds",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Hoàn tiền MOCK"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/reports/revenue",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Thống kê thực thu MOCK"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/operations/rooms",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Sơ đồ phòng"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/operations/calendar",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Lịch đặt phòng"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/operations/requests",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Yêu cầu lưu trú"
+      },
+      {
+        "role": "ADMIN",
+        "path": "/operations/logs",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Lịch sử vận hành"
+      },
+      {
+        "role": "RECEPTIONIST",
+        "path": "/services/manage",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản lý đơn dịch vụ"
+      },
+      {
+        "role": "RECEPTIONIST",
+        "path": "/invoices/staff",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Phát hành chứng từ nội bộ"
+      },
+      {
+        "role": "RECEPTIONIST",
+        "path": "/payments/refunds",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Hoàn tiền MOCK"
+      },
+      {
+        "role": "RECEPTIONIST",
+        "path": "/operations/stays",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Khách đang lưu trú"
+      },
+      {
+        "role": "RECEPTIONIST",
+        "path": "/operations/front-desk",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Khách đến & trả phòng"
+      },
+      {
+        "role": "RECEPTIONIST",
+        "path": "/services/admin",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "RECEPTIONIST",
+        "path": "/membership/manage",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "RECEPTIONIST",
+        "path": "/promotions/manage",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "RECEPTIONIST",
+        "path": "/reports/revenue",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "MANAGER",
+        "path": "/services/admin",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản trị danh mục dịch vụ"
+      },
+      {
+        "role": "MANAGER",
+        "path": "/services/manage",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản lý đơn dịch vụ"
+      },
+      {
+        "role": "MANAGER",
+        "path": "/membership/manage",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản lý thành viên"
+      },
+      {
+        "role": "MANAGER",
+        "path": "/promotions/manage",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Quản lý ưu đãi"
+      },
+      {
+        "role": "MANAGER",
+        "path": "/reports/revenue",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Thống kê thực thu MOCK"
+      },
+      {
+        "role": "MANAGER",
+        "path": "/operations/maintenance",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Bảo trì phòng"
+      },
+      {
+        "role": "MANAGER",
+        "path": "/admin",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Bạn chưa có quyền vào đây."
+      },
+      {
+        "role": "CUSTOMER",
+        "path": "/account",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Personal Account"
+      },
+      {
+        "role": "CUSTOMER",
+        "path": "/membership",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Personal Account"
+      },
+      {
+        "role": "CUSTOMER",
+        "path": "/services/orders",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Personal Account"
+      },
+      {
+        "role": "CUSTOMER",
+        "path": "/invoices",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Personal Account"
+      },
+      {
+        "role": "CUSTOMER",
+        "path": "/account/support",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Personal Account"
+      },
+      {
+        "role": "CUSTOMER",
+        "path": "/notifications",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Thông báo"
+      },
+      {
+        "role": "CUSTOMER",
+        "path": "/bookings",
+        "status": "PASS",
+        "access": "ALLOWED",
+        "heading": "Bookings"
+      },
+      {
+        "role": "CUSTOMER",
+        "path": "/services/manage",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Access Denied"
+      },
+      {
+        "role": "CUSTOMER",
+        "path": "/services/admin",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Access Denied"
+      },
+      {
+        "role": "CUSTOMER",
+        "path": "/reports/revenue",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Access Denied"
+      },
+      {
+        "role": "CUSTOMER",
+        "path": "/admin",
+        "status": "PASS",
+        "access": "DENIED",
+        "heading": "Access Denied"
+      }
+    ]
+  },
+  "browserFlow": {
+    "bookingId": "513b8ae1-3a67-462f-a20c-aa5897430faf",
+    "steps": [
+      "Customer actual login and live VI/EN service catalog",
+      "Voucher applied via checkout form",
+      "Booking creation and MOCK payment via UI",
+      "390px paid-booking billing without horizontal overflow",
+      "Receptionist actual login and check-in",
+      "Customer actual 2-unit service order via form",
+      "Receptionist accept/start/complete via dialogs",
+      "Billing140000: room90000 paid + service50000 uncollected",
+      "Controlled same-category voucher transfer via Operations UI",
+      "Checkout via confirmation dialog",
+      "Manager actual login and room invoice issued90000 after checkout",
+      "Revenue screen and live table locale EN/VI/EN"
+    ],
+    "databaseAssertions": [
+      "After Browser transfer and checkout: same voucher/promotion, original room price100000, final90000, one night, target room and CHECKED_OUT stay verified under booking_app.",
+      "One completed service order50000, one room invoice90000 and one loyalty earn9 points verified in PostgreSQL after actual Browser flow."
+    ]
+  },
+  "finalUi": {
+    "status": "PASS",
+    "checks": [
+      "Staff billing heading <=32px",
+      "Staff billing 390px no overflow",
+      "Revenue table changes EN/VI/EN without reload",
+      "Revenue copy spacing"
+    ],
+    "h1Size": 32
+  },
+  "attempts": "Two locator expectations were corrected to actual UI labels (booking success h1 and revenue VI column); the interrupted large matrix was replaced by three completed batches. Retained private logs are local only.",
+  "artifacts": [
+    "MiroCloudFE/output/playwright/customer-paid-booking-mobile.png",
+    "MiroCloudFE/output/playwright/customer-membership-en.png",
+    "MiroCloudFE/output/playwright/customer-services-en-mobile.png",
+    "MiroCloudFE/output/playwright/staff-billing-en-final.png",
+    "MiroCloudFE/output/playwright/staff-billing-en-mobile.png",
+    "MiroCloudFE/output/playwright/reception-voucher-transfer-en.png",
+    "MiroCloudFE/output/playwright/manager-invoice-en.png",
+    "MiroCloudFE/output/playwright/manager-revenue-en-final.png"
+  ],
+  "limits": [
+    "Route matrix verifies page rendering and access decisions; it is not a claim that every form was exercised.",
+    "Cancellation/refund, housekeeping/maintenance writes and session revocation were tested by live API; realtime delivery was tested separately by WebSocket harness.",
+    "No Cloud Browser E2E was run."
+  ]
+}

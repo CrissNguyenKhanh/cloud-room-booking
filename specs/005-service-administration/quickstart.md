@@ -1,0 +1,7 @@
+# Quickstart · 005
+
+Windows: BE `npm run check` và `npm test`; FE `npm run test:run -- --maxWorkers=4` và `npm run build`. Với real API build cục bộ dùng loopback cho ba origins. Mở `/services/admin` qua MANAGER/ADMIN. Cấu hình cùng danh sách `SERVICE_CATALOG_IMAGE_HOSTS` và `VITE_SERVICE_CATALOG_IMAGE_HOSTS` như H12; dùng origin HTTPS công khai đã được duyệt khi test ảnh.
+
+Runtime BLOCKED_ENVIRONMENT. Dùng Neon test branch do owner cấp riêng hoặc PostgreSQL GitHub Actions service container với workflow được cấp quyền, không đụng lab dùng chung hay cài Docker Windows. Trục clean/upgrade tới 009 phải phối hợp số 006–009 và kiểm rerun. Chạy hai kết nối tranh version, giữ update/ORDER locks theo cả hai thứ tự, kiểm price/status, snapshot cũ và order mới. Kiểm browser real mode staff/own/public trên DB đó. [Runbook Phase 1](../phase1/runtime-verification-runbook.md).
+
+Sau khi owner cấp lab, đặt NODE_ENV=test, SERVICE_CATALOG_ADMIN_PG_ENABLED=true, SERVICE_CATALOG_ADMIN_TEST_TARGET (URL khớp host/port/role/database, bỏ mật khẩu/query), SERVICE_CATALOG_ADMIN_TEST_BOOKING_ID cho booking CONFIRMED test riêng và SERVICE_CATALOG_ADMIN_TEST_ACTOR_ID cho UUID staff test. Chạy `node --env-file=.env.local --test services/booking-service/tests/service-catalog-admin.integration.test.js` từ backend root. Harness tạo một dịch vụ tổng hợp và hai đơn vào booking fixture, dùng hai kết nối và kiểm snapshot. Cleanup thuộc owner lab với manifest fixture hoặc bỏ branch test riêng.
