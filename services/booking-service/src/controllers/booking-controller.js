@@ -74,6 +74,7 @@ const similarQuerySchema = z.object({
   }
   if (value.check_in) validateStay({ check_in: value.check_in, check_out: value.check_out }, ctx);
 });
+const roomPreferenceBody = z.object({ room_id: uuid }).strict();
 
 // Lịch ngày kín của một phòng (mặc định: hôm nay + 90 ngày).
 const unavailableQuerySchema = z.object({
@@ -193,6 +194,31 @@ export function createBookingController({ bookingService, paymentService, review
       res.json(await bookingService.searchRooms(searchQuerySchema.parse(req.query))),
 
     listAmenities: async (_req, res) => res.json({ data: await bookingService.listAmenities() }),
+
+    myWishlist: async (req, res) =>
+      res.json({ data: await repository.listWishlist(req.user.id) }),
+
+    addToWishlist: async (req, res) => {
+      const { room_id: roomId } = roomPreferenceBody.parse(req.body);
+      const saved = await repository.addToWishlist(req.user.id, roomId);
+      if (!saved) throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng đang hoạt động');
+      res.status(201).json({ data: saved });
+    },
+
+    removeFromWishlist: async (req, res) => {
+      await repository.removeFromWishlist(req.user.id, uuid.parse(req.params.roomId));
+      res.status(204).end();
+    },
+
+    myRecentlyViewed: async (req, res) =>
+      res.json({ data: await repository.listRecentlyViewed(req.user.id) }),
+
+    recordRecentlyViewed: async (req, res) => {
+      const { room_id: roomId } = roomPreferenceBody.parse(req.body);
+      const viewed = await repository.recordRecentlyViewed(req.user.id, roomId);
+      if (!viewed) throw new ApiError(404, 'ROOM_NOT_FOUND', 'Không tìm thấy phòng đang hoạt động');
+      res.status(204).end();
+    },
 
     getRoom: async (req, res) => {
       const room = await bookingService.getRoomDetail(
