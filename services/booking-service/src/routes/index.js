@@ -44,6 +44,11 @@ export function createRoutes({
   router.get('/api/v1/rooms/:id/similar', asyncHandler(controller.similar));
 
   // ----- Booking, Payment, Review & Stay Requests (khách đã đăng nhập) -----
+  router.get('/api/v1/me/wishlist', auth, asyncHandler(controller.myWishlist));
+  router.post('/api/v1/me/wishlist', auth, asyncHandler(controller.addToWishlist));
+  router.delete('/api/v1/me/wishlist/:roomId', auth, asyncHandler(controller.removeFromWishlist));
+  router.get('/api/v1/me/recently-viewed', auth, asyncHandler(controller.myRecentlyViewed));
+  router.post('/api/v1/me/recently-viewed', auth, asyncHandler(controller.recordRecentlyViewed));
   router.post('/api/v1/bookings', auth, asyncHandler(controller.createBooking));
   router.get('/api/v1/bookings/me', auth, asyncHandler(controller.myBookings));
   router.post('/api/v1/bookings/:bookingId/stay-requests', auth, asyncHandler(controller.createStayRequest));

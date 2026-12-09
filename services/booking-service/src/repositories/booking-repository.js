@@ -58,6 +58,51 @@ export class BookingRepository {
     return rows;
   }
 
+  async listWishlist(userId) {
+    const { rows } = await this.pool.query(`SELECT r.*, w.created_at AS saved_at
+      FROM booking.room_wishlist w JOIN booking.rooms r ON r.id = w.room_id
+      WHERE w.user_id = $1 AND r.active = true
+      ORDER BY w.created_at DESC, r.room_number`, [userId]);
+    return rows;
+  }
+
+  async addToWishlist(userId, roomId) {
+    const { rows } = await this.pool.query(`INSERT INTO booking.room_wishlist AS wishlist (user_id, room_id)
+      SELECT $1, r.id FROM booking.rooms r WHERE r.id = $2 AND r.active = true
+      ON CONFLICT (user_id, room_id) DO UPDATE SET created_at = wishlist.created_at
+      RETURNING room_id`, [userId, roomId]);
+    return rows[0] ?? null;
+  }
+
+  async removeFromWishlist(userId, roomId) {
+    await this.pool.query('DELETE FROM booking.room_wishlist WHERE user_id = $1 AND room_id = $2', [userId, roomId]);
+  }
+
+  async listRecentlyViewed(userId) {
+    const { rows } = await this.pool.query(`SELECT r.*, v.viewed_at
+      FROM booking.recently_viewed_rooms v JOIN booking.rooms r ON r.id = v.room_id
+      WHERE v.user_id = $1 AND r.active = true
+      ORDER BY v.viewed_at DESC, r.room_number
+      LIMIT 20`, [userId]);
+    return rows;
+  }
+
+  async recordRecentlyViewed(userId, roomId) {
+    return this.transaction(async (db) => {
+      const { rows } = await db.query(`INSERT INTO booking.recently_viewed_rooms (user_id, room_id)
+        SELECT $1, r.id FROM booking.rooms r WHERE r.id = $2 AND r.active = true
+        ON CONFLICT (user_id, room_id) DO UPDATE SET viewed_at = now()
+        RETURNING room_id`, [userId, roomId]);
+      if (!rows[0]) return null;
+      await db.query(`DELETE FROM booking.recently_viewed_rooms
+        WHERE user_id = $1 AND room_id NOT IN (
+          SELECT room_id FROM booking.recently_viewed_rooms
+          WHERE user_id = $1 ORDER BY viewed_at DESC, room_id LIMIT 20
+        )`, [userId]);
+      return rows[0];
+    });
+  }
+
   async getRoom(id, includeInactive = false) {
     const { rows } = await this.pool.query(`SELECT r.* FROM booking.rooms r
       WHERE r.id = $1 AND ($2::boolean OR r.active = true)`, [id, includeInactive]);

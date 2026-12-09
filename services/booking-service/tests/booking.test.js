@@ -46,6 +46,23 @@ test('amenity aggregation SQL counts active rooms and deterministically selects 
   assert.match(query, /ORDER BY counts\.room_count DESC/);
 });
 
+test('recently viewed room history updates the latest view and retains only twenty rows', async () => {
+  const statements = [];
+  const client = {
+    query: async (sql) => {
+      statements.push(sql);
+      return { rows: sql.includes('INSERT INTO booking.recently_viewed_rooms') ? [{ room_id: roomId }] : [] };
+    },
+    release() {},
+  };
+  const repository = new BookingRepository({ connect: async () => client });
+  assert.deepEqual(await repository.recordRecentlyViewed(userA, roomId), { room_id: roomId });
+  assert.equal(statements[0], 'BEGIN');
+  assert.match(statements[1], /ON CONFLICT \(user_id, room_id\) DO UPDATE SET viewed_at = now\(\)/);
+  assert.match(statements[2], /ORDER BY viewed_at DESC, room_id LIMIT 20/);
+  assert.equal(statements[3], 'COMMIT');
+});
+
 test('similar room service requires an active source room and applies date/limit filters', async () => {
   const expected = [{ id: room2Id }];
   const repository = {
@@ -111,6 +128,8 @@ class FakeRepository {
     this.bookings = [];
     this.outbox = [];
     this.stays = [];
+    this.roomWishlist = [];
+    this.recentlyViewedRooms = [];
     this.rescheduleUpdates = 0;
     this.queue = Promise.resolve();
   }
@@ -144,6 +163,37 @@ class FakeRepository {
     this.outbox.push(value); return value;
   }
   async listRooms({ includeInactive = false } = {}) { return this.rooms.filter((r) => includeInactive || r.active); }
+  async listWishlist(userId) {
+    return this.roomWishlist.filter((item) => item.user_id === userId)
+      .map((item) => ({ ...this.rooms.find((room) => room.id === item.room_id), saved_at: item.created_at }));
+  }
+  async addToWishlist(userId, id) {
+    const room = this.rooms.find((item) => item.id === id && item.active);
+    if (!room) return null;
+    if (!this.roomWishlist.some((item) => item.user_id === userId && item.room_id === id)) {
+      this.roomWishlist.push({ user_id: userId, room_id: id, created_at: new Date().toISOString() });
+    }
+    return { room_id: id };
+  }
+  async removeFromWishlist(userId, id) {
+    this.roomWishlist = this.roomWishlist.filter((item) => item.user_id !== userId || item.room_id !== id);
+  }
+  async listRecentlyViewed(userId) {
+    return this.recentlyViewedRooms.filter((item) => item.user_id === userId)
+      .sort((left, right) => right.viewed_at.localeCompare(left.viewed_at))
+      .map((item) => this.rooms.find((room) => room.id === item.room_id)).filter(Boolean);
+  }
+  async recordRecentlyViewed(userId, id) {
+    const room = this.rooms.find((item) => item.id === id && item.active);
+    if (!room) return null;
+    const existing = this.recentlyViewedRooms.find((item) => item.user_id === userId && item.room_id === id);
+    if (existing) existing.viewed_at = new Date().toISOString();
+    else this.recentlyViewedRooms.push({ user_id: userId, room_id: id, viewed_at: new Date().toISOString() });
+    this.recentlyViewedRooms = this.recentlyViewedRooms.filter((item) => item.user_id !== userId)
+      .concat(this.recentlyViewedRooms.filter((item) => item.user_id === userId)
+        .sort((left, right) => right.viewed_at.localeCompare(left.viewed_at)).slice(0, 20));
+    return { room_id: id };
+  }
   async getRoom(id, includeInactive = false) { return this.rooms.find((r) => r.id === id && (includeInactive || r.active)) || null; }
   async listSimilarRooms(source, { checkIn, checkOut, limit }) {
     return this.rooms.filter((room) => room.active && room.id !== source.id && (!checkIn || !this.bookings.some((booking) =>
@@ -212,6 +262,33 @@ function postReschedule(app, user, id, dates) {
   return request(app).post(`/api/v1/bookings/${id}/reschedule`)
     .set('Authorization', `Bearer ${token(user)}`).send(dates);
 }
+
+test('wishlist and recently viewed collections are authenticated and isolated per account', async () => {
+  const { app, repository } = fixture();
+  assert.equal((await request(app).get('/api/v1/me/wishlist')).status, 401);
+
+  const save = await request(app).post('/api/v1/me/wishlist')
+    .set('Authorization', `Bearer ${token(userA)}`).send({ room_id: roomId });
+  assert.equal(save.status, 201);
+  assert.equal(save.body.data.room_id, roomId);
+  assert.equal((await request(app).post('/api/v1/me/wishlist')
+    .set('Authorization', `Bearer ${token(userA)}`).send({ room_id: roomId })).status, 201);
+  assert.equal((await request(app).post('/api/v1/me/wishlist')
+    .set('Authorization', `Bearer ${token(userA)}`).send({ room_id: roomId, ignored: true })).status, 400);
+
+  await request(app).post('/api/v1/me/recently-viewed')
+    .set('Authorization', `Bearer ${token(userA)}`).send({ room_id: roomId }).expect(204);
+  assert.equal((await request(app).get('/api/v1/me/wishlist')
+    .set('Authorization', `Bearer ${token(userA)}`)).body.data.length, 1);
+  assert.equal((await request(app).get('/api/v1/me/wishlist')
+    .set('Authorization', `Bearer ${token(userB)}`)).body.data.length, 0);
+  assert.equal((await request(app).get('/api/v1/me/recently-viewed')
+    .set('Authorization', `Bearer ${token(userB)}`)).body.data.length, 0);
+
+  await request(app).delete(`/api/v1/me/wishlist/${roomId}`)
+    .set('Authorization', `Bearer ${token(userA)}`).expect(204);
+  assert.equal(repository.roomWishlist.length, 0);
+});
 
 test('environment defaults the database connection timeout to 10000 ms', () => {
   assert.equal(loadConfig(validEnvironment).databaseConnectionTimeoutMs, 10000);
