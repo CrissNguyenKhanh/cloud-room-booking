@@ -197,11 +197,6 @@ async function main() {
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   main().catch(error => {
     console.error(error instanceof MigrationGuardError ? error.message : `Commerce migration failed (${String(error.code ?? 'DATABASE_ERROR').replace(/[^A-Z0-9_]/g, '')}). Transaction rolled back; inspect locally.`);
-    console.error('SQL message:', error.message);
-    console.error('SQL detail:', error.detail);
-    console.error('SQL hint:', error.hint);
-    console.error('SQL table:', error.table);
-    console.error('SQL where:', error.where);
     process.exitCode = 1;
   });
 }
