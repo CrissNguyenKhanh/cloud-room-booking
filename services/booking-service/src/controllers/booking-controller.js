@@ -36,10 +36,22 @@ const stayQuerySchema = z.object({
   check_out: z.iso.date().optional(),
 }).superRefine(validateStay);
 
+const amenitiesParam = z.preprocess(
+  (value) => {
+    if (value === undefined) return undefined;
+    const names = (Array.isArray(value) ? value : [value])
+      .flatMap((item) => String(item).split(','))
+      .map((item) => item.trim()).filter(Boolean);
+    return names.length ? [...new Set(names)] : undefined;
+  },
+  z.array(z.string().max(100)).max(10, 'T?i ?a 10 ti?n nghi m?i l?n l?c').optional(),
+);
+
 const searchQuerySchema = z.object({
   check_in: z.iso.date().optional(),
   check_out: z.iso.date().optional(),
   guests: z.coerce.number().int().min(1).max(20).optional(),
+  amenities: amenitiesParam,
   room_type: z.string().trim().toLowerCase().min(1).max(50).optional(),
   min_price: z.coerce.number().int().min(0).optional(),
   max_price: z.coerce.number().int().min(0).optional(),

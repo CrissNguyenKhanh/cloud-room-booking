@@ -136,10 +136,18 @@ export class BookingRepository {
             AND mr.status IN ('OPEN', 'IN_PROGRESS') AND mr.block_start_date IS NOT NULL
             AND daterange(mr.block_start_date, COALESCE(mr.block_end_date, 'infinity'::date), '[)')
               && daterange($5::date, $6::date, '[)')))
+        AND ($9::text[] IS NULL OR NOT EXISTS (
+          SELECT 1 FROM unnest($9::text[]) selected(name)
+          WHERE NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements_text(COALESCE(r.equipment, '[]'::jsonb)) item(value)
+            WHERE lower(regexp_replace(btrim(item.value), '\\s+', ' ', 'g'))
+              = lower(regexp_replace(btrim(selected.name), '\\s+', ' ', 'g'))
+          )))
       ORDER BY r.featured DESC, r.price_per_night, r.room_number
       LIMIT $7 OFFSET $8`,
     [filters.guests ?? null, filters.roomType ?? null, filters.minPrice ?? null, filters.maxPrice ?? null,
-      filters.checkIn ?? null, filters.checkOut ?? null, filters.limit, (filters.page - 1) * filters.limit]);
+      filters.checkIn ?? null, filters.checkOut ?? null, filters.limit, (filters.page - 1) * filters.limit,
+      filters.amenities?.length ? filters.amenities : null]);
     return { rooms: rows.map(({ total_count: _total, ...room }) => room), total: rows[0]?.total_count ?? 0 };
   }
 
